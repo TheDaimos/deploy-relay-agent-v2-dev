@@ -14,13 +14,14 @@ from .project_catalog import normalize_repo, CatalogError
 
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 SAFE_SEGMENT = re.compile(r"[A-Za-z0-9_.@+-]{1,120}\Z")
-MAX_TREE = 3000
+MAX_TREE = 10000
 MAX_GROUPS = 12
-# Actual V2 read-only processing budgets remain deliberately small.
-MAX_FILES = 1000
+# Limit manifest-managed installable files, independently of total Git tree entries.
+MAX_FILES = 3000
 # V2 read-only source-byte ceiling is aligned with the established V1
 # manifest envelope. A project's own declared policy may only reduce it.
-# Preserve 1,000-file / 3,000-tree-entry ceilings and strict path/blob checks.
+# Preserve the 150-MiB installation ceiling and strict path/blob checks.
+# Full repository metadata is independently capped at 10,000 tree entries.
 MAX_BYTES = 150 * 1024 * 1024
 # External DRA V1 manifests can DECLARE a larger installation budget.
 # Accept only the established V1 envelope, then clamp to our lower V2
