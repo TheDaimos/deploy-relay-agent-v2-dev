@@ -1,6 +1,6 @@
 # DRA V2 – Git-Tree-Limit blockiert GewitterRadar-Einzelvorschau
 
-Stand: 2026-12-08. Diagnose dokumentiert; Korrektur und HA-Echttest ausstehend.
+Stand: 2026-12-08. Diagnose und Grenzwerterhöhung im DEV-Quellcode dokumentiert; CI- und HA-Echttest bleiben gesondert abzunehmen.
 
 ## Symptom
 
@@ -49,15 +49,16 @@ nicht installiert.
 Die zuvor von 32 auf 150 MiB angehobene DRA-V2-Quellgrößengrenze
 ist weiterhin vorhanden; sie ist **nicht** das 3.000-Einträge-Limit.
 
-## Vorschlag (nicht implementiert)
+## Entscheidung und Umsetzung im DEV-Zweig
 
-Diskutierter Zielrahmen: **10.000 vollständige Git-Tree-Einträge**
-und eine gesonderte **500-MiB-Repository-Verarbeitungsgrenze**,
+Im DEV-Code umgesetzt: **10.000 vollständige Git-Tree-Einträge**
+und **3.000 installierbare Dateien** (Commits `cc1d493`, `b4a0663`).
+Eine gesonderte **500-MiB-Repository-Verarbeitungsgrenze** bleibt ein Architekturvorschlag,
 getrennt vom eigentlichen Installationsbudget. 500 MiB sollen
 **nicht** stillschweigend 500 MiB Installationsberechtigung bedeuten.
-Für den Installationsumfang weiterhin manifestgesteuerte und
-serverseitige Schutzlimits beachten (derzeit max. 1.000 Dateien,
-150 MiB und engeres Manifestlimit).
+Für den Installationsumfang gelten weiterhin manifestgesteuerte und
+serverseitige Schutzlimits (nun max. 3.000 Dateien,
+150 MiB und ein gegebenenfalls engeres Manifestlimit).
 
 Gesamten Tree auf `truncated: false` und Ressourcenbudget prüfen,
 aber die Installationsdatei- und Byte-Limits nur auf manifestverwaltete
@@ -71,7 +72,7 @@ Im UI konkrete Fehlerstufe und Zahlen anzeigen statt nur „Auftrag“.
    309 Installationsdateien muss bei ansonsten gültiger Quelle die
    Einzelvorschau bestehen.
 2. >10.000 Tree-Einträge bzw. `truncated: true` kontrolliert ablehnen.
-3. >1.000 **Installationsdateien** oder Überschreitung der erlaubten
+3. >3.000 **Installationsdateien** oder Überschreitung der erlaubten
    **Installationsbytes** kontrolliert ablehnen.
 4. Nicht verwaltete Dateien dürfen Installationslimits nicht verbrauchen;
    Repository-Prüfbudget bleibt separat durchgesetzt.
@@ -85,4 +86,4 @@ Suchbegriffe: **GewitterRadar**, **Git Tree Size**, **MAX_TREE**,
 **3006 vs 3000**, **tree_budget_exceeded**, **source_preflight**,
 **500 MiB**, **10000**, **DRA V2 0.1.126**, **Einzelupdate**.
 
-Dieses Dokument ist eine dauerhafte Diagnose und kein Code-Fix.
+Dieses Dokument hält Diagnose, Codeänderung und noch ausstehende Abnahme fest. Die reinen Grenzwertänderungen sind kein Nachweis einer erfolgreichen HA-Installation.
