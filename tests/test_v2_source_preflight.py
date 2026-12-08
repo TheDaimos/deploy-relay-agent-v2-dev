@@ -222,6 +222,45 @@ class PurePreflightTests(unittest.TestCase):
             with self.subTest(key=key, value=value), self.assertRaises(m.PreflightError):
                 m.parse_manifest(json.dumps(obj).encode(), repository=REPO)
 
+
+    def test_large_repository_tree_counts_only_managed_install_files(self):
+        """3,006 tree entries / 309 files in deployment scope must be accepted."""
+        obj = json.loads(manifest())
+        obj["policy"]["max_files"] = 5000
+        obj["policy"]["max_uncompressed_bytes"] = 150 * 1024 * 1024
+        parsed = m.parse_manifest(json.dumps(obj).encode(), repository=REPO)
+        self.assertEqual(parsed["max_files"], 3000)
+        prefix = "custom_components/safe_project/"
+        entries = [
+            {"path": f"{prefix}file_{i:04d}.bin", "type": "blob",
+             "mode": "100644", "size": 1, "sha": SHA}
+            for i in range(309)
+        ]
+        entries.extend(
+            {"path": f"docs/unrelated_{i:05d}.txt", "type": "blob",
+             "mode": "100644", "size": 1, "sha": SHA}
+            for i in range(3006 - 309)
+        )
+        self.assertEqual(len(entries), 3006)
+        self.assertEqual(len(m.inspect_tree(parsed, entries)), 309)
+        with self.assertRaisesRegex(m.PreflightError, "repository tree incomplete or too large"):
+            m.inspect_tree(parsed, entries + entries[:(m.MAX_TREE - len(entries) + 1)])
+
+    def test_new_3000_install_file_ceiling_remains_fail_closed(self):
+        obj = json.loads(manifest())
+        obj["policy"]["max_files"] = 5000
+        obj["policy"]["max_uncompressed_bytes"] = 150 * 1024 * 1024
+        parsed = m.parse_manifest(json.dumps(obj).encode(), repository=REPO)
+        prefix = "custom_components/safe_project/"
+        entries = [
+            {"path": f"{prefix}{i:04d}.txt", "type": "blob",
+             "mode": "100644", "size": 1, "sha": SHA}
+            for i in range(3001)
+        ]
+        self.assertEqual(len(m.inspect_tree(parsed, entries[:3000])), 3000)
+        with self.assertRaisesRegex(m.PreflightError, "source exceeds manifest budget"):
+            m.inspect_tree(parsed, entries)
+
     def test_generated_git_blob_hash_has_canonical_format(self):
         self.assertEqual(m.git_blob_sha(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")
 
