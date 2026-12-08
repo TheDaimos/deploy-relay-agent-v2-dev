@@ -244,7 +244,7 @@ class PurePreflightTests(unittest.TestCase):
         self.assertEqual(len(entries), 3006)
         self.assertEqual(len(m.inspect_tree(parsed, entries)), 309)
         with self.assertRaisesRegex(m.PreflightError, "repository tree incomplete or too large"):
-            m.inspect_tree(parsed, entries + entries[:(m.MAX_TREE - len(entries) + 1)])
+            m.inspect_tree(parsed, entries + [\n                {"path": f"extra/file_{i:05d}.txt", "type": "blob",\n                 "mode": "100644", "size": 1, "sha": SHA}\n                for i in range(m.MAX_TREE - len(entries) + 1)\n            ])
 
     def test_new_3000_install_file_ceiling_remains_fail_closed(self):
         obj = json.loads(manifest())
