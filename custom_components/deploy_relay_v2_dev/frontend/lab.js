@@ -1,6 +1,6 @@
 /* Separate DRA V2 DEV read-only lab. No V1 custom element or URLs. */
 // Build identity of this actually loaded JavaScript, independent of the HA Python version.
-const DRA_V2_UI_VERSION = "0.1.131";
+const DRA_V2_UI_VERSION = "0.1.132";
 const G2_TEST_PYTHON_VERSION = DRA_V2_UI_VERSION;
 class DRAV2DevLabPanel extends HTMLElement {
   constructor() {
@@ -4870,7 +4870,8 @@ class DRAV2DevLabPanel extends HTMLElement {
          .backup-node { border-bottom:1px solid var(--divider-color,#3a3f44); }
          .backup-node:last-child { border-bottom:0; }
          .backup-node-head { display:flex; align-items:center; gap:6px 10px; padding:4px 12px;
-           background:rgba(255,255,255,.04); }
+           position:sticky; top:0; z-index:3; background:#2a2d31;
+           box-shadow:0 1px 0 var(--divider-color,#3a3f44), 0 4px 8px rgba(0,0,0,.35); }
          .backup-node-head input { width:18px; height:18px; margin:0; }
          .backup-node-toggle { flex:1 1 240px; min-width:0; min-height:44px; display:flex; flex-wrap:wrap; align-items:center;
            gap:4px 10px; background:none; border:0; color:inherit; text-align:left; padding:0; font-size:15px; margin:0; }
