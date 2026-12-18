@@ -1,6 +1,6 @@
 /* Separate DRA V2 DEV read-only lab. No V1 custom element or URLs. */
 // Build identity of this actually loaded JavaScript, independent of the HA Python version.
-const DRA_V2_UI_VERSION = "0.1.128";
+const DRA_V2_UI_VERSION = "0.1.129";
 const G2_TEST_PYTHON_VERSION = DRA_V2_UI_VERSION;
 class DRAV2DevLabPanel extends HTMLElement {
   constructor() {
@@ -2563,7 +2563,7 @@ class DRAV2DevLabPanel extends HTMLElement {
     this._backupView = null;
     this._render();
     this._loadBackupSummary();
-    if (folder) this._openBackupList(folder, name || folder);
+    if (folder) this._openBackupBrowser(folder);
   }
   _closeBackupDialog() {
     if (this._projectBusy || this._backupView?.busy) return;
@@ -2617,50 +2617,117 @@ class DRAV2DevLabPanel extends HTMLElement {
       <p class="note">Nur V2-Sicherungen werden angezeigt und verwaltet. V1-Sicherungen bleiben unangetastet.</p>
       <p class="note" role="status">${this._escapeProject(this._projectMessage)}</p>
       <div class="dialog-actions">
+        <button id="backup-all-open">Alle Sicherungen anzeigen</button>
         <button id="backup-refresh" ${this._backupSummaryBusy ? "disabled" : ""}>Belegung aktualisieren</button>
         <button id="backup-dismiss" ${this._projectBusy ? "disabled" : ""}>Schließen</button>
       </div>`;
   }
+  _backupFolders() {
+    const summary = this._backupSummary;
+    const rows = this._projects.map(p => {
+      const st = summary?.projects?.[p.project_id] || null;
+      return {folder:p.project_id, label:p.name, count:st?.count ?? null,
+        orphans:st?.orphan_count ?? 0, bytes:st?.disk_bytes ?? null,
+        repository:p.repository, retention:p.backup_retention};
+    });
+    for (const u of summary?.unassigned || []) {
+      rows.push({folder:u.project_folder, label:u.project_folder, count:u.count,
+        orphans:u.orphan_count || 0, bytes:u.disk_bytes});
+    }
+    return rows;
+  }
+  _backupKey(folder, id) { return folder + "::" + id; }
+  _retentionField(f) {
+    if (!f.repository) return "";
+    const saved = this._projectSaved.get(f.repository) === f.retention;
+    return `<span class="backup-retention">
+      <label>Retention
+        <input type="number" class="retention-inline" min="3" max="100" value="${Number(f.retention) || 10}"
+          aria-label="Aufbewahrungszahl ${this._escapeProject(f.label)}" ${this._projectBusy ? "disabled" : ""} />
+      </label>
+      <button class="retention-inline-save ${saved ? "retention-saved" : ""}" data-repo="${this._escapeProject(f.repository)}"
+        ${this._projectBusy ? "disabled" : ""}>${saved ? "Gespeichert" : "Speichern"}</button>
+    </span>`;
+  }
   _renderBackupList() {
     const view = this._backupView;
-    const data = view.data;
-    const rows = this._backupRows();
-    const selectable = rows.filter(row => this._backupSelectable(row));
-    const allSelected = selectable.length > 0 && selectable.every(row => view.selection.has(row.backup_id));
-    const chosen = rows.filter(row => view.selection.has(row.backup_id));
-    const chosenBytes = chosen.reduce((sum, row) => sum + (Number(row.disk_bytes) || 0), 0);
+    const folders = this._backupFolders();
+    const global = view.scope === "all";
+    const shown = global ? folders : folders.filter(f => f.folder === view.scope);
     const disabled = view.busy ? "disabled" : "";
-    const row = (item, orphan) => {
-      const newest = !orphan && item.backup_id === data.newest_id;
-      const can = this._backupSelectable(item);
-      const versions = item.previous_version || item.target_version ?
-        `${this._escapeProject(item.previous_version || "?")} → ${this._escapeProject(item.target_version || "?")}` : "";
+    const pool = shown.flatMap(f => this._backupRows(f.folder).filter(r => this._backupSelectable(f.folder, r))
+      .map(r => this._backupKey(f.folder, r.backup_id)));
+    const allSelected = pool.length > 0 && pool.every(k => view.selection.has(k));
+    const chosen = this._chosenBackups();
+    const chosenBytes = chosen.reduce((sum, c) => sum + (Number(c.row.disk_bytes) || 0), 0);
+    const sumBytes = shown.reduce((sum, f) => sum + (Number(f.bytes) || 0), 0);
+    const sumCount = shown.reduce((sum, f) => sum + (Number(f.count) || 0), 0);
+    const headline = (global ? shown.length + " Projekte · " : "") + sumCount + " Sicherungen · " +
+      this._formatBytes(sumBytes) + " belegt" +
+      (shown.some(f => view.lists[f.folder]?.running) ? " · Installation läuft – Löschen gesperrt" : "");
+    const rowHtml = (folder, item, orphan, newest) => {
+      const can = this._backupSelectable(folder, item);
+      const key = this._backupKey(folder, item.backup_id);
       const commit = item.source_commit ? String(item.source_commit).slice(0, 10) : "";
-      return `<label class="backup-row">
-        <input type="checkbox" class="backup-select" data-id="${this._escapeProject(item.backup_id)}"
-          ${view.selection.has(item.backup_id) ? "checked" : ""} ${can && !view.busy ? "" : "disabled"}
+      const meta = [item.source_ref, commit, item.backup_id].filter(Boolean).map(v => this._escapeProject(v)).join(" · ");
+      const versions = item.previous_version || item.target_version ?
+        (item.previous_version || "?") + " → " + (item.target_version || "?") : "";
+      return `<label class="backup-row ${global ? "nested" : ""}" ${versions ? `title="${this._escapeProject(versions)}"` : ""}>
+        <input type="checkbox" class="backup-select" data-key="${this._escapeProject(key)}"
+          ${view.selection.has(key) ? "checked" : ""} ${can && !view.busy ? "" : "disabled"}
           aria-label="Sicherung ${this._escapeProject(item.backup_id)} auswählen" />
-        <span>
-          ${orphan ? "Unvollständig / ohne Metadaten" : this._escapeProject(this._formatBackupTime(item.created_at))}
-          ${newest ? '<span class="backup-badge newest">Neueste</span>' : ""}
-          ${orphan ? '<span class="backup-badge orphan">nicht zuordenbar</span>' : ""}
-          <div class="backup-meta">${orphan ? "Geändert " + this._escapeProject(this._formatBackupTime(item.modified_at)) + " · " : ""}${versions ? versions + " · " : ""}${item.source_ref ? this._escapeProject(item.source_ref) + " · " : ""}${commit ? this._escapeProject(commit) + " · " : ""}${this._escapeProject(item.backup_id)}</div>
+        <span class="backup-main">
+          <span class="backup-line1">
+            <span>${orphan ? "Unvollständig · " + this._escapeProject(this._formatBackupTime(item.modified_at)) : this._escapeProject(this._formatBackupTime(item.created_at))}</span>
+            <strong>${this._formatBytes(item.disk_bytes)}</strong>
+            ${newest ? '<span class="backup-badge newest">Neueste</span>' : ""}
+            ${orphan ? '<span class="backup-badge orphan">nicht zuordenbar</span>' : ""}
+          </span>
+          <span class="backup-meta">${meta}</span>
         </span>
-        <span class="backup-size">${this._formatBytes(item.disk_bytes)}</span>
       </label>`;
     };
-    const list = !data ? "" : `
-      ${data.backups?.length ? data.backups.map(item => row(item, false)).join("") : '<p class="note" style="padding:8px 10px">Keine gültigen Sicherungen.</p>'}
-      ${data.orphans?.length ? `<p class="backup-section-title" style="padding:0 10px">Nicht zuordenbare Reste</p>` +
-        data.orphans.map(item => row(item, true)).join("") : ""}`;
+    const projectRows = f => {
+      const data = view.lists[f.folder];
+      if (!data) return `<p class="note backup-pad">${view.loading.has(f.folder) ? "Sicherungen werden gelesen …" : "Noch nicht geladen."}</p>`;
+      const rows = (data.backups || []).map(item => rowHtml(f.folder, item, false, item.backup_id === data.newest_id)).join("") +
+        (data.orphans || []).map(item => rowHtml(f.folder, item, true, false)).join("");
+      return rows || '<p class="note backup-pad">Keine Sicherungen vorhanden.</p>';
+    };
+    const tree = shown.map(f => {
+      if (!global) return (f.repository ? `<div class="backup-node-head">${this._retentionField(f)}</div>` : "") + projectRows(f);
+      const open = view.open.has(f.folder);
+      const list = this._backupRows(f.folder).filter(r => this._backupSelectable(f.folder, r));
+      const checked = list.length > 0 && list.every(r => view.selection.has(this._backupKey(f.folder, r.backup_id)));
+      const stat = f.count === null ? "–" : this._formatBytes(f.bytes) + " · " + f.count + " Sicherungen" +
+        (f.orphans ? " · " + f.orphans + " Reste" : "");
+      return `<div class="backup-node">
+        <div class="backup-node-head">
+          <input type="checkbox" class="backup-project-select" data-folder="${this._escapeProject(f.folder)}"
+            ${checked ? "checked" : ""} ${disabled || (!f.count && !f.orphans) ? "disabled" : ""}
+            aria-label="Alle Sicherungen von ${this._escapeProject(f.label)} auswählen" />
+          <button class="backup-node-toggle" data-folder="${this._escapeProject(f.folder)}" aria-expanded="${open}">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
+              stroke-linecap="round" aria-hidden="true" class="${open ? "open" : ""}"><path d="m9 6 6 6-6 6"/></svg>
+            <strong>${this._escapeProject(f.label)}</strong>
+            <span class="backup-node-stat">${stat}</span>
+          </button>
+          ${this._retentionField(f)}
+        </div>
+        ${open ? projectRows(f) : ""}
+      </div>`;
+    }).join("");
+    const options = [`<option value="all" ${global ? "selected" : ""}>Gesamtansicht – alle Projekte</option>`]
+      .concat(folders.map(f => `<option value="${this._escapeProject(f.folder)}" ${view.scope === f.folder ? "selected" : ""}>${this._escapeProject(f.label)}</option>`)).join("");
     return `
-      <p class="note">${data ? `<strong>${data.count}</strong> Sicherungen${data.orphan_count ? " · " + data.orphan_count + " nicht zuordenbar" : ""} · <strong>${this._formatBytes(data.disk_bytes)}</strong> belegt` : ""}
-        ${data?.running ? " · Installation läuft – Löschen gesperrt" : ""}</p>
+      <label class="backup-scope-label">Ansicht
+        <select id="backup-scope" ${disabled}>${options}</select>
+      </label>
+      <p class="note">${headline}</p>
       <div class="backup-toolbar">
-        <label><input type="checkbox" id="backup-select-all" ${allSelected ? "checked" : ""}
-          ${selectable.length && !view.busy ? "" : "disabled"} /> Alle auswählen</label>
-        <label title="Die neueste Sicherung ist sonst geschützt"><input type="checkbox" id="backup-include-newest"
-          ${view.includeNewest ? "checked" : ""} ${disabled} /> Neueste Sicherung einbeziehen</label>
+        <label><input type="checkbox" id="backup-select-all" ${allSelected ? "checked" : ""} ${disabled} /> Alle auswählen</label>
+        <label title="Die neueste Sicherung je Projekt ist sonst geschützt"><input type="checkbox" id="backup-include-newest"
+          ${view.includeNewest ? "checked" : ""} ${disabled} /> Neueste einbeziehen</label>
         <button id="backup-delete" class="backup-danger" ${chosen.length && !view.busy ? "" : "disabled"}>
           Ausgewählte löschen${chosen.length ? " (" + chosen.length + " · " + this._formatBytes(chosenBytes) + ")" : ""}</button>
       </div>
@@ -2671,10 +2738,10 @@ class DRAV2DevLabPanel extends HTMLElement {
           <button id="backup-delete-confirm" class="backup-danger">Ja, endgültig löschen</button>
           <button id="backup-delete-cancel">Abbrechen</button>
         </div></div>` : ""}
-      <div class="backup-list">${list}</div>
       <p class="note" role="status">${this._escapeProject(view.message)}</p>
+      <div class="backup-list">${tree}</div>
       <div class="dialog-actions">
-        <button id="backup-list-back" ${disabled}>Zurück zur Übersicht</button>
+        <button id="backup-list-back" ${disabled}>Aufbewahrung &amp; Einstellungen</button>
         <button id="backup-list-reload" ${disabled}>Neu laden</button>
       </div>`;
   }
@@ -2704,62 +2771,126 @@ class DRAV2DevLabPanel extends HTMLElement {
       if (this.isConnected) this._render();
     }
   }
-  async _openBackupList(folder, name) {
-    if (!this._hass) return;
-    this._backupView = {folder, name, data:null, selection:new Set(), includeNewest:false,
-      confirm:false, busy:true, message:"Sicherungen werden gelesen …"};
-    this._render();
-    await this._reloadBackupList();
+  async _openBackupList(folder, _name) {
+    return this._openBackupBrowser(folder);
   }
-  async _reloadBackupList() {
+  async _openBackupBrowser(scope = "all") {
+    if (!this._hass) return;
+    this._backupDialogOpen = true;
+    this._backupView = {scope, lists:{}, loading:new Set(), open:new Set(), selection:new Set(),
+      includeNewest:false, confirm:false, busy:false, message:""};
+    this._render();
+    if (!this._backupSummary || this._backupSummary.error) await this._loadBackupSummary();
+    if (scope !== "all") await this._loadBackupFolder(scope);
+  }
+  async _setBackupScope(scope) {
     const view = this._backupView;
-    if (!view || !this._hass) return;
-    view.busy = true;
+    if (!view || view.busy) return;
+    view.scope = scope;
+    view.confirm = false;
+    view.message = "";
+    this._render();
+    if (scope !== "all") await this._loadBackupFolder(scope);
+  }
+  async _loadBackupFolder(folder, force = false) {
+    const view = this._backupView;
+    if (!view || !this._hass || (!force && view.lists[folder]) || view.loading.has(folder)) return;
+    view.loading.add(folder);
+    this._render();
     try {
-      const data = await this._hass.callWS({type:"deploy_relay_v2_dev/backups/list", project_folder:view.folder});
+      const data = await this._hass.callWS({type:"deploy_relay_v2_dev/backups/list", project_folder:folder});
       if (this._backupView !== view) return;
-      view.data = data;
-      const known = new Set([...(data.backups || []), ...(data.orphans || [])].map(row => row.backup_id));
-      view.selection = new Set([...view.selection].filter(id => known.has(id)));
-      if (view.message === "Sicherungen werden gelesen …") view.message = "";
+      view.lists[folder] = data;
+      const known = new Set(this._backupRows(folder).map(row => this._backupKey(folder, row.backup_id)));
+      view.selection = new Set([...view.selection].filter(k => !k.startsWith(folder + "::") || known.has(k)));
     } catch (_error) {
       if (this._backupView === view) view.message = "Sicherungen konnten nicht gelesen werden.";
     } finally {
-      if (this._backupView === view) view.busy = false;
+      view.loading.delete(folder);
       if (this.isConnected) this._render();
     }
   }
-  _backupSelectable(row) {
+  async _reloadBackupList() {
     const view = this._backupView;
-    if (!view?.data || view.data.running) return false;
-    return row.backup_id !== view.data.newest_id || view.includeNewest;
+    if (!view) return;
+    const folders = Object.keys(view.lists);
+    await this._loadBackupSummary();
+    for (const folder of folders) await this._loadBackupFolder(folder, true);
   }
-  _backupRows() {
-    const data = this._backupView?.data;
+  async _toggleBackupNode(folder) {
+    const view = this._backupView;
+    if (!view) return;
+    if (view.open.has(folder)) view.open.delete(folder);
+    else view.open.add(folder);
+    this._render();
+    if (view.open.has(folder)) await this._loadBackupFolder(folder);
+  }
+  _backupSelectable(folder, row) {
+    const data = this._backupView?.lists?.[folder];
+    if (!data || data.running) return false;
+    return row.backup_id !== data.newest_id || this._backupView.includeNewest;
+  }
+  _backupRows(folder) {
+    const data = this._backupView?.lists?.[folder];
     return data ? [...(data.backups || []), ...(data.orphans || [])] : [];
   }
-  _toggleBackup(id, checked) {
+  _chosenBackups() {
+    const view = this._backupView;
+    if (!view) return [];
+    const result = [];
+    for (const key of view.selection) {
+      const cut = key.indexOf("::");
+      const folder = key.slice(0, cut);
+      const row = this._backupRows(folder).find(item => item.backup_id === key.slice(cut + 2));
+      if (row) result.push({folder, row});
+    }
+    return result;
+  }
+  _toggleBackup(key, checked) {
     const view = this._backupView;
     if (!view || view.busy) return;
-    const row = this._backupRows().find(item => item.backup_id === id);
-    if (checked && row && this._backupSelectable(row)) view.selection.add(id);
-    else view.selection.delete(id);
+    const cut = key.indexOf("::");
+    const folder = key.slice(0, cut);
+    const row = this._backupRows(folder).find(item => item.backup_id === key.slice(cut + 2));
+    if (checked && row && this._backupSelectable(folder, row)) view.selection.add(key);
+    else view.selection.delete(key);
     view.confirm = false;
     this._render();
   }
-  _selectAllBackups(checked) {
+  async _selectProjectBackups(folder, checked) {
     const view = this._backupView;
     if (!view || view.busy) return;
-    view.selection = checked ? new Set(this._backupRows().filter(row => this._backupSelectable(row))
-      .map(row => row.backup_id)) : new Set();
+    await this._loadBackupFolder(folder);
+    for (const row of this._backupRows(folder)) {
+      const key = this._backupKey(folder, row.backup_id);
+      if (checked && this._backupSelectable(folder, row)) view.selection.add(key);
+      else view.selection.delete(key);
+    }
     view.confirm = false;
     this._render();
+  }
+  async _selectAllBackups(checked) {
+    const view = this._backupView;
+    if (!view || view.busy) return;
+    const folders = (view.scope === "all" ? this._backupFolders() : this._backupFolders().filter(f => f.folder === view.scope))
+      .filter(f => f.count || f.orphans || view.scope !== "all");
+    if (!checked) {
+      for (const f of folders) for (const key of [...view.selection]) if (key.startsWith(f.folder + "::")) view.selection.delete(key);
+      view.confirm = false;
+      this._render();
+      return;
+    }
+    for (const f of folders) await this._selectProjectBackups(f.folder, true);
   }
   _setIncludeNewest(checked) {
     const view = this._backupView;
     if (!view || view.busy) return;
     view.includeNewest = checked;
-    if (!checked && view.data?.newest_id) view.selection.delete(view.data.newest_id);
+    if (!checked) {
+      for (const [folder, data] of Object.entries(view.lists)) {
+        if (data?.newest_id) view.selection.delete(this._backupKey(folder, data.newest_id));
+      }
+    }
     view.confirm = false;
     this._render();
   }
@@ -2767,26 +2898,53 @@ class DRAV2DevLabPanel extends HTMLElement {
     const view = this._backupView;
     if (!view || view.busy || !view.selection.size || !this._hass) return;
     if (!view.confirm) { view.confirm = true; this._render(); return; }
+    const groups = new Map();
+    for (const {folder, row} of this._chosenBackups()) {
+      if (!groups.has(folder)) groups.set(folder, []);
+      groups.get(folder).push(row.backup_id);
+    }
     view.busy = true;
     view.confirm = false;
     view.message = "Sicherungen werden gelöscht …";
     this._render();
-    try {
-      const result = await this._hass.callWS({
-        type:"deploy_relay_v2_dev/backups/delete", project_folder:view.folder,
-        backup_ids:[...view.selection], include_newest:view.includeNewest, confirm:true,
-      });
-      view.selection = new Set();
-      view.message = (result.deleted?.length || 0) + " Sicherungen gelöscht · " +
-        this._formatBytes(result.freed_bytes) + " freigegeben.";
-    } catch (error) {
-      view.message = "Löschen abgelehnt: " + (error?.message || "Auswahl prüfen und Liste neu laden.");
-    } finally {
-      view.busy = false;
-      this._render();
-      await this._reloadBackupList();
-      await this._loadBackupSummary();
+    let deleted = 0, freed = 0;
+    const failed = [];
+    for (const [folder, ids] of groups) {
+      try {
+        const result = await this._hass.callWS({
+          type:"deploy_relay_v2_dev/backups/delete", project_folder:folder,
+          backup_ids:ids, include_newest:view.includeNewest, confirm:true,
+        });
+        deleted += result.deleted?.length || 0;
+        freed += Number(result.freed_bytes) || 0;
+        for (const id of ids) view.selection.delete(this._backupKey(folder, id));
+      } catch (error) {
+        const label = this._backupFolders().find(f => f.folder === folder)?.label || folder;
+        failed.push(label + ": " + (error?.message || "abgelehnt"));
+      }
     }
+    view.message = deleted + " Sicherungen gelöscht · " + this._formatBytes(freed) + " freigegeben." +
+      (failed.length ? " Nicht gelöscht – " + failed.join("; ") : "");
+    view.busy = false;
+    this._render();
+    for (const folder of groups.keys()) await this._loadBackupFolder(folder, true);
+    await this._loadBackupSummary();
+  }
+  _retentionInline(button) {
+    const repo = button?.dataset?.repo;
+    const input = button?.closest(".backup-retention")?.querySelector("input.retention-inline");
+    const n = Number(input?.value);
+    if (!repo) return;
+    if (!Number.isInteger(n) || n < 3 || n > 100) {
+      if (this._backupView) this._backupView.message = "Retention: erlaubt sind 3 bis 100 Sicherungen je Projekt.";
+      this._render();
+      return;
+    }
+    this._projectSaved.delete(repo);
+    return this._projectAction("retention", {repository:repo, backup_retention:n}).then(() => {
+      if (this._backupView) this._backupView.message = this._projectMessage;
+      if (this.isConnected) this._render();
+    });
   }
   _autoPrune(input) {
     const repo = input?.dataset?.repo;
@@ -4607,7 +4765,7 @@ class DRAV2DevLabPanel extends HTMLElement {
            .project-management-dialog .project-management-table button.project-metal-button {transition:none;}
          }
          .batch-options { max-height:55vh; overflow:auto; }
-         .backup-dialog { width:min(100%,760px); }
+         .backup-dialog { width:min(100%,960px); }
          .backup-entry { border:1px solid var(--divider-color,#555); border-radius:10px; margin:10px 0; padding:12px; }
          .backup-entry label { margin-top:8px; }
          .backup-stats { margin:6px 0 2px; font-size:13px; }
@@ -4615,15 +4773,41 @@ class DRAV2DevLabPanel extends HTMLElement {
          .backup-auto { display:flex; gap:8px; align-items:center; margin-top:8px; font-size:13px; }
          .backup-auto input { width:auto; margin:0; }
          .backup-toolbar { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin:10px 0; }
-         .backup-toolbar label { display:flex; gap:6px; align-items:center; margin:0; font-size:13px; }
-         .backup-toolbar input { width:auto; margin:0; }
-         .backup-list { max-height:50vh; overflow:auto; border:1px solid var(--divider-color,#555); border-radius:10px; }
-         .backup-row { display:grid; grid-template-columns:28px minmax(0,1fr) auto; gap:10px; align-items:center;
-           padding:8px 10px; border-bottom:1px solid var(--divider-color,#444); font-size:13px; }
-         .backup-row:last-child { border-bottom:0; }
-         .backup-row input { width:auto; margin:0; }
-         .backup-row .backup-meta { color:var(--secondary-text-color,#aaa); font-size:12px; overflow-wrap:anywhere; }
-         .backup-row .backup-size { white-space:nowrap; }
+         .git-dialog .backup-toolbar label { display:flex; gap:6px; align-items:center; margin:0; font-size:13px; }
+         .backup-toolbar input { width:18px; height:18px; margin:0; accent-color:#0e9ed8; }
+         .backup-list + .dialog-actions { margin-top:12px; }
+         .backup-list { max-height:56vh; overflow-y:auto; overflow-x:hidden; border:1px solid var(--divider-color,#555); border-radius:10px; }
+         .git-dialog label.backup-row { display:grid; grid-template-columns:22px minmax(0,1fr); gap:10px; align-items:start;
+           padding:9px 12px; border-top:1px solid var(--divider-color,#3a3f44); font-size:14px; margin:0; }
+         .git-dialog label.backup-row.nested { padding-left:44px; }
+         .backup-row input { width:18px; height:18px; margin:2px 0 0; }
+         .backup-main { display:flex; flex-direction:column; gap:3px; min-width:0; }
+         .backup-line1 { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; }
+         .backup-meta { color:var(--secondary-text-color,#9fb3c0); font-size:12px; overflow-wrap:anywhere; }
+         .backup-pad { padding:8px 12px; margin:0; }
+         .backup-node { border-bottom:1px solid var(--divider-color,#3a3f44); }
+         .backup-node:last-child { border-bottom:0; }
+         .backup-node-head { display:flex; align-items:center; gap:6px 10px; padding:4px 12px;
+           background:rgba(255,255,255,.04); }
+         .backup-node-head input { width:18px; height:18px; margin:0; }
+         .backup-node-toggle { flex:1 1 240px; min-width:0; min-height:44px; display:flex; flex-wrap:wrap; align-items:center;
+           gap:4px 10px; background:none; border:0; color:inherit; text-align:left; padding:0; font-size:15px; margin:0; }
+         .backup-node-toggle strong { flex:1 1 120px; min-width:0; }
+         .backup-node-toggle svg { transition:transform .15s; color:var(--secondary-text-color,#9fb3c0); }
+         .backup-node-toggle svg.open { transform:rotate(90deg); }
+         .backup-node-stat { font-size:13px; color:var(--secondary-text-color,#b0c3cf); }
+         .backup-node-head { flex-wrap:wrap; }
+         .backup-retention { display:flex; align-items:center; gap:8px; font-size:13px; margin-left:auto; }
+         .git-dialog .backup-retention label { display:flex; align-items:center; gap:6px; margin:0; }
+         .git-dialog .backup-retention input.retention-inline { width:56px; height:30px; min-height:0; margin:0;
+           padding:0 8px; border-radius:8px; border:1px solid #4b5a66; background:#12171b; color:#eef3f6;
+           font-size:13px; box-sizing:border-box; }
+         .git-dialog .backup-retention button { height:30px; min-height:0; margin:0; padding:0 12px; font-size:13px;
+           border-radius:8px; }
+         .git-dialog label.backup-scope-label { display:flex; flex-direction:column; gap:6px; font-size:12px; margin:4px 0 8px; }
+         .git-dialog .backup-scope-label select { width:100%; min-height:44px; font-size:15px; padding:0 12px;
+           border-radius:10px; border:1px solid #4b5a66; background:#12171b; color:#eef3f6; box-sizing:border-box; }
+         .git-dialog .backup-scope-label select:focus-visible { outline:2px solid #0e9ed8; outline-offset:1px; }
          .backup-badge { display:inline-block; border:1px solid currentColor; border-radius:8px; padding:0 6px;
            margin-left:6px; font-size:11px; }
          .backup-badge.newest { color:#4caf50; }
@@ -4861,7 +5045,7 @@ class DRAV2DevLabPanel extends HTMLElement {
               </button>
             </div>
             <button id="dra-project-manage">Projektverwaltung</button>
-            <button id="dra-backups-open" ${!this._mainBatchMode && mainProject ? `data-folder="${this._escapeProject(mainProject.project_id)}" data-name="${this._escapeProject(mainProject.name)}"` : "disabled"}>Sicherungen</button>
+            <button id="dra-backups-open" ${!this._mainBatchMode && mainProject ? `data-folder="${this._escapeProject(mainProject.project_id)}"` : ""}>Sicherungen</button>
           </article>
 
           <article class="dra-source-card">
@@ -5911,7 +6095,7 @@ class DRAV2DevLabPanel extends HTMLElement {
           <div class="git-dialog-backdrop">
             <section class="git-dialog backup-dialog" id="backup-dialog" role="dialog"
               aria-modal="true" aria-labelledby="backup-title">
-              <header><h2 id="backup-title">${this._backupView ? "Sicherungen · " + this._escapeProject(this._backupView.name) : "Backup &amp; Retention"}</h2>
+              <header><h2 id="backup-title">${this._backupView ? "Sicherungen" : "Backup &amp; Retention"}</h2>
                 <button id="backup-close" ${this._projectBusy || this._backupView?.busy ? "disabled" : ""} aria-label="Schließen">✕</button>
               </header>
               ${this._backupView ? this._renderBackupList() : this._renderBackupOverview()}
@@ -6396,7 +6580,21 @@ class DRAV2DevLabPanel extends HTMLElement {
       button.addEventListener("click", () => this._openBackupList(button.dataset.folder, button.dataset.name)));
     s.querySelector("#backup-refresh")?.addEventListener("click", () => this._loadBackupSummary());
     s.querySelectorAll(".backup-select")?.forEach(input =>
-      input.addEventListener("change", () => this._toggleBackup(input.dataset.id, input.checked)));
+      input.addEventListener("change", () => this._toggleBackup(input.dataset.key, input.checked)));
+    s.querySelectorAll(".backup-project-select")?.forEach(input =>
+      input.addEventListener("change", () => this._selectProjectBackups(input.dataset.folder, input.checked)));
+    s.querySelectorAll(".backup-node-toggle")?.forEach(button =>
+      button.addEventListener("click", () => this._toggleBackupNode(button.dataset.folder)));
+    s.querySelector("#backup-scope")?.addEventListener("change", event => this._setBackupScope(event.target.value));
+    s.querySelectorAll(".retention-inline-save")?.forEach(button => {
+      button.addEventListener("click", () => this._retentionInline(button));
+      button.closest(".backup-retention")?.querySelector("input.retention-inline")?.addEventListener("input", () => {
+        this._projectSaved.delete(button.dataset.repo);
+        button.classList.remove("retention-saved");
+        button.textContent = "Speichern";
+      });
+    });
+    s.querySelector("#backup-all-open")?.addEventListener("click", () => this._openBackupBrowser("all"));
     s.querySelector("#backup-select-all")?.addEventListener("change", event => this._selectAllBackups(event.target.checked));
     s.querySelector("#backup-include-newest")?.addEventListener("change", event => this._setIncludeNewest(event.target.checked));
     s.querySelector("#backup-delete")?.addEventListener("click", () => this._deleteSelectedBackups());
@@ -6408,8 +6606,10 @@ class DRAV2DevLabPanel extends HTMLElement {
       this._backupView = null; this._render(); this._loadBackupSummary();
     });
     s.querySelector("#backup-list-reload")?.addEventListener("click", () => this._reloadBackupList());
-    s.querySelector("#dra-backups-open")?.addEventListener("click", event =>
-      this._openBackupDialog(event.currentTarget.dataset.folder, event.currentTarget.dataset.name));
+    s.querySelector("#dra-backups-open")?.addEventListener("click", event => {
+      const folder = event.currentTarget.dataset.folder;
+      this._openBackupBrowser(folder || "all");
+    });
     s.querySelectorAll(".retention-save")?.forEach(button => {
       button.addEventListener("click", () => this._retention(button));
       button.closest(".backup-entry")?.querySelector("input.retention")?.addEventListener("input", () => {
