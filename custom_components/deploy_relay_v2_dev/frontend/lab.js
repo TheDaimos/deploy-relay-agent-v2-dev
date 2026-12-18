@@ -1,6 +1,6 @@
 /* Separate DRA V2 DEV read-only lab. No V1 custom element or URLs. */
 // Build identity of this actually loaded JavaScript, independent of the HA Python version.
-const DRA_V2_UI_VERSION = "0.1.130";
+const DRA_V2_UI_VERSION = "0.1.131";
 const G2_TEST_PYTHON_VERSION = DRA_V2_UI_VERSION;
 class DRAV2DevLabPanel extends HTMLElement {
   constructor() {
@@ -2684,6 +2684,13 @@ class DRAV2DevLabPanel extends HTMLElement {
         <input type="checkbox" class="backup-select" data-key="${this._escapeProject(key)}"
           ${view.selection.has(key) ? "checked" : ""} ${can && !view.busy ? "" : "disabled"}
           aria-label="Sicherung ${this._escapeProject(item.backup_id)} auswählen" />
+        <button type="button" class="backup-range ${this._rangeActive(folder, item.backup_id) ? "active" : ""}"
+          data-key="${this._escapeProject(key)}" ${view.busy || view.lists[folder]?.running ? "disabled" : ""}
+          title="Diese und alle älteren Sicherungen auswählen bzw. abwählen"
+          aria-label="Ab ${this._escapeProject(item.backup_id)} alle älteren auswählen oder abwählen">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v15"/><path d="m6 13 6 6 6-6"/></svg>
+        </button>
         <span class="backup-main">
           <span class="backup-line1">
             <span>${orphan ? "Unvollständig · " + this._escapeProject(this._formatBackupTime(item.modified_at)) : this._escapeProject(this._formatBackupTime(item.created_at))}</span>
@@ -2854,6 +2861,30 @@ class DRAV2DevLabPanel extends HTMLElement {
     }
     return result;
   }
+  _rangeTail(folder, id) {
+    const rows = this._backupRows(folder);
+    const start = rows.findIndex(row => row.backup_id === id);
+    return start < 0 ? [] : rows.slice(start).filter(row => this._backupSelectable(folder, row));
+  }
+  _rangeActive(folder, id) {
+    const tail = this._rangeTail(folder, id);
+    return tail.length > 0 && tail.every(row => this._backupView.selection.has(this._backupKey(folder, row.backup_id)));
+  }
+  _toggleBackupRange(key) {
+    const view = this._backupView;
+    if (!view || view.busy) return;
+    const cut = key.indexOf("::");
+    const folder = key.slice(0, cut);
+    const id = key.slice(cut + 2);
+    const tail = this._rangeTail(folder, id);
+    const select = !this._rangeActive(folder, id);
+    for (const row of tail) {
+      const k = this._backupKey(folder, row.backup_id);
+      if (select) view.selection.add(k); else view.selection.delete(k);
+    }
+    view.confirm = false;
+    this._renderNow();
+  }
   _toggleBackup(key, checked) {
     const view = this._backupView;
     if (!view || view.busy) return;
@@ -2915,9 +2946,22 @@ class DRAV2DevLabPanel extends HTMLElement {
     view.confirm = false;
     view.message = "Sicherungen werden gelöscht …";
     this._renderNow();
+    // Large selections are sent as packages of at most 100 per request.
+    // Each package is all-or-nothing on HA; a failed package stops the run.
+    const CHUNK = 100;
+    const packages = [];
+    for (const [folder, ids] of groups) {
+      for (let i = 0; i < ids.length; i += CHUNK) packages.push([folder, ids.slice(i, i + CHUNK)]);
+    }
+    const total = packages.reduce((sum, [, ids]) => sum + ids.length, 0);
     let deleted = 0, freed = 0;
     const failed = [];
-    for (const [folder, ids] of groups) {
+    for (let index = 0; index < packages.length; index++) {
+      const [folder, ids] = packages[index];
+      if (packages.length > 1) {
+        view.message = "Paket " + (index + 1) + " von " + packages.length + " · " + deleted + " von " + total + " gelöscht …";
+        this._renderNow();
+      }
       try {
         const result = await this._hass.callWS({
           type:"deploy_relay_v2_dev/backups/delete", project_folder:folder,
@@ -2928,11 +2972,12 @@ class DRAV2DevLabPanel extends HTMLElement {
         for (const id of ids) view.selection.delete(this._backupKey(folder, id));
       } catch (error) {
         const label = this._backupFolders().find(f => f.folder === folder)?.label || folder;
-        failed.push(label + ": " + (error?.message || "abgelehnt"));
+        failed.push(label + " (Paket " + (index + 1) + "): " + (error?.message || "abgelehnt"));
+        break;
       }
     }
-    view.message = deleted + " Sicherungen gelöscht · " + this._formatBytes(freed) + " freigegeben." +
-      (failed.length ? " Nicht gelöscht – " + failed.join("; ") : "");
+    view.message = deleted + " von " + total + " Sicherungen gelöscht · " + this._formatBytes(freed) + " freigegeben." +
+      (failed.length ? " Abgebrochen – " + failed.join("; ") + ". Noch ausgewählte Sicherungen wurden nicht gelöscht." : "");
     view.busy = false;
     this._renderNow();
     for (const folder of groups.keys()) await this._loadBackupFolder(folder, true);
@@ -4808,10 +4853,16 @@ class DRAV2DevLabPanel extends HTMLElement {
          .backup-toolbar input { width:18px; height:18px; margin:0; accent-color:#0e9ed8; }
          .backup-list + .dialog-actions { margin-top:12px; }
          .backup-list { max-height:56vh; overflow-y:auto; overflow-x:hidden; border:1px solid var(--divider-color,#555); border-radius:10px; }
-         .git-dialog label.backup-row { display:grid; grid-template-columns:22px minmax(0,1fr); gap:10px; align-items:start;
+         .git-dialog label.backup-row { display:grid; grid-template-columns:22px 28px minmax(0,1fr); gap:10px; align-items:start;
            padding:9px 12px; border-top:1px solid var(--divider-color,#3a3f44); font-size:14px; margin:0; }
          .git-dialog label.backup-row.nested { padding-left:44px; }
          .backup-row input { width:18px; height:18px; margin:2px 0 0; }
+         .git-dialog .backup-range { width:28px; height:28px; min-height:0; margin:-3px 0 0; padding:0; display:flex;
+           align-items:center; justify-content:center; border-radius:8px; border:1px solid #4b5a66;
+           background:transparent; color:#9fb3c0; cursor:pointer; }
+         .git-dialog .backup-range:hover { color:#eef3f6; border-color:#7a8a96; }
+         .git-dialog .backup-range.active { background:#0e9ed8; border-color:#0e9ed8; color:#fff; }
+         .git-dialog .backup-range:disabled { opacity:.4; cursor:default; }
          .backup-main { display:flex; flex-direction:column; gap:3px; min-width:0; }
          .backup-line1 { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; }
          .backup-meta { color:var(--secondary-text-color,#9fb3c0); font-size:12px; overflow-wrap:anywhere; }
@@ -6612,6 +6663,12 @@ class DRAV2DevLabPanel extends HTMLElement {
     s.querySelector("#backup-refresh")?.addEventListener("click", () => this._loadBackupSummary());
     s.querySelectorAll(".backup-select")?.forEach(input =>
       input.addEventListener("change", () => this._toggleBackup(input.dataset.key, input.checked)));
+    s.querySelectorAll(".backup-range")?.forEach(button =>
+      button.addEventListener("click", event => {
+        event.preventDefault();
+        event.stopPropagation();
+        this._toggleBackupRange(button.dataset.key);
+      }));
     s.querySelectorAll(".backup-project-select")?.forEach(input =>
       input.addEventListener("change", () => this._selectProjectBackups(input.dataset.folder, input.checked)));
     s.querySelectorAll(".backup-node-toggle")?.forEach(button =>
