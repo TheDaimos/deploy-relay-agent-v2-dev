@@ -1,6 +1,6 @@
 /* Separate DRA V2 DEV read-only lab. No V1 custom element or URLs. */
 // Build identity of this actually loaded JavaScript, independent of the HA Python version.
-const DRA_V2_UI_VERSION = "0.1.129";
+const DRA_V2_UI_VERSION = "0.1.130";
 const G2_TEST_PYTHON_VERSION = DRA_V2_UI_VERSION;
 class DRAV2DevLabPanel extends HTMLElement {
   constructor() {
@@ -1195,7 +1195,7 @@ class DRAV2DevLabPanel extends HTMLElement {
         this._projectMessage = route === "preselect" ? "Sammelupdate-Vorauswahl gespeichert." : route === "import_v1" ?
           result.added + " Projekte übernommen, " + result.already_present + " bereits vorhanden." :
           route === "add" ? "Projekt separat in V2 vorgemerkt." : route === "auto_prune" ?
-          (values.enabled ? "Automatisches Aufräumen aktiviert." : "Automatisches Aufräumen deaktiviert.") :
+          (values.enabled ? "Retention aktiviert – nach erfolgreichen Installationen wird automatisch aufgeräumt." : "Retention deaktiviert.") :
           "Sicherungsrichtlinie gespeichert.";
       }
     } catch (_error) {
@@ -2558,10 +2558,14 @@ class DRAV2DevLabPanel extends HTMLElement {
     return this._projectAction("add", { repository: repo, name });
   }
 
+  _renderNow() {
+    this._backupForceRender = true;
+    this._render();
+  }
   _openBackupDialog(folder = null, name = null) {
     this._backupDialogOpen = true;
     this._backupView = null;
-    this._render();
+    this._renderNow();
     this._loadBackupSummary();
     if (folder) this._openBackupBrowser(folder);
   }
@@ -2569,7 +2573,7 @@ class DRAV2DevLabPanel extends HTMLElement {
     if (this._projectBusy || this._backupView?.busy) return;
     this._backupDialogOpen = false;
     this._backupView = null;
-    this._render();
+    this._renderNow();
   }
   _renderBackupOverview() {
     const summary = this._backupSummary;
@@ -2582,23 +2586,27 @@ class DRAV2DevLabPanel extends HTMLElement {
         (st.orphan_count ? ` · <span class="backup-badge orphan">${st.orphan_count} nicht zuordenbar</span>` : "");
       const listable = st && (st.count || st.orphan_count);
       return `<div class="backup-entry">
-        <strong>${this._escapeProject(p.name)}</strong>
-        <div class="note">${this._escapeProject(p.repository)}</div>
-        <div class="backup-stats note">${statLine}</div>
-        <label>Letzte Sicherungen behalten
-          <input class="retention" type="number" min="3" max="100"
-            value="${p.backup_retention}" aria-label="Aufbewahrungszahl ${this._escapeProject(p.name)}" />
-        </label>
-        <label class="backup-auto">
-          <input type="checkbox" class="backup-auto-prune" data-repo="${this._escapeProject(p.repository)}"
-            ${p.auto_prune ? "checked" : ""} ${this._projectBusy ? "disabled" : ""} />
-          Nach erfolgreicher Installation automatisch auf diese Anzahl aufräumen
-        </label>
-        <button class="retention-save ${saved ? "retention-saved" : ""}"
-          data-repo="${this._escapeProject(p.repository)}"
-          ${this._projectBusy ? "disabled" : ""}>${saved ? "Gespeichert" : "Speichern"}</button>
-        <button class="backup-list-open" data-folder="${this._escapeProject(p.project_id)}"
-          data-name="${this._escapeProject(p.name)}" ${listable ? "" : "disabled"}>Verfügbare Backups anzeigen</button>
+        <div class="backup-entry-head">
+          <strong>${this._escapeProject(p.name)}</strong>
+          <span class="note">${this._escapeProject(p.repository)}</span>
+          <span class="backup-stats note">${statLine}</span>
+        </div>
+        <div class="backup-entry-controls">
+          <label class="backup-keep" title="Anzahl der Sicherungen, die bei aktiver Retention behalten werden">Backups
+            <input class="retention" type="number" min="3" max="100"
+              value="${p.backup_retention}" aria-label="Aufbewahrungszahl ${this._escapeProject(p.name)}" />
+          </label>
+          <button class="retention-save small ${saved ? "retention-saved" : ""}"
+            data-repo="${this._escapeProject(p.repository)}"
+            ${this._projectBusy ? "disabled" : ""}>${saved ? "Gespeichert" : "Speichern"}</button>
+          <label class="backup-auto">
+            <input type="checkbox" class="backup-auto-prune" data-repo="${this._escapeProject(p.repository)}"
+              ${p.auto_prune ? "checked" : ""} ${this._projectBusy ? "disabled" : ""} />
+            Retention aktivieren
+          </label>
+          <button class="backup-list-open small" data-folder="${this._escapeProject(p.project_id)}"
+            data-name="${this._escapeProject(p.name)}" ${listable ? "" : "disabled"}>Backups anzeigen</button>
+        </div>
       </div>`;
     }).join("");
     const unassigned = (summary?.unassigned || []).map(u => `<div class="backup-entry">
@@ -2609,8 +2617,8 @@ class DRAV2DevLabPanel extends HTMLElement {
           data-name="${this._escapeProject(u.project_folder)}">Verfügbare Backups anzeigen</button>
       </div>`).join("");
     return `
-      <p class="note">Anzahl aufzubewahrender Sicherungen pro Projekt (3–100). Automatisches Aufräumen
-        ist pro Projekt einzeln zuschaltbar und standardmäßig aus.
+      <p class="note">„Backups“ = Anzahl der aufbewahrten Sicherungen je Projekt (3–100). Mit „Retention aktivieren“
+        räumt DRA nach jeder erfolgreichen Installation automatisch auf diese Anzahl auf (standardmäßig aus).
         ${summary && !summary.error ? " Gesamt belegt: <strong>" + this._formatBytes(summary.total_bytes) + "</strong>." : ""}</p>
       ${entries}
       ${unassigned ? `<p class="backup-section-title">Weitere Sicherungsordner</p>${unassigned}` : ""}
@@ -2768,7 +2776,7 @@ class DRAV2DevLabPanel extends HTMLElement {
       this._backupSummary = {error:true};
     } finally {
       this._backupSummaryBusy = false;
-      if (this.isConnected) this._render();
+      if (this.isConnected) this._renderNow();
     }
   }
   async _openBackupList(folder, _name) {
@@ -2779,7 +2787,7 @@ class DRAV2DevLabPanel extends HTMLElement {
     this._backupDialogOpen = true;
     this._backupView = {scope, lists:{}, loading:new Set(), open:new Set(), selection:new Set(),
       includeNewest:false, confirm:false, busy:false, message:""};
-    this._render();
+    this._renderNow();
     if (!this._backupSummary || this._backupSummary.error) await this._loadBackupSummary();
     if (scope !== "all") await this._loadBackupFolder(scope);
   }
@@ -2789,14 +2797,14 @@ class DRAV2DevLabPanel extends HTMLElement {
     view.scope = scope;
     view.confirm = false;
     view.message = "";
-    this._render();
+    this._renderNow();
     if (scope !== "all") await this._loadBackupFolder(scope);
   }
   async _loadBackupFolder(folder, force = false) {
     const view = this._backupView;
     if (!view || !this._hass || (!force && view.lists[folder]) || view.loading.has(folder)) return;
     view.loading.add(folder);
-    this._render();
+    this._renderNow();
     try {
       const data = await this._hass.callWS({type:"deploy_relay_v2_dev/backups/list", project_folder:folder});
       if (this._backupView !== view) return;
@@ -2807,7 +2815,7 @@ class DRAV2DevLabPanel extends HTMLElement {
       if (this._backupView === view) view.message = "Sicherungen konnten nicht gelesen werden.";
     } finally {
       view.loading.delete(folder);
-      if (this.isConnected) this._render();
+      if (this.isConnected) this._renderNow();
     }
   }
   async _reloadBackupList() {
@@ -2822,7 +2830,7 @@ class DRAV2DevLabPanel extends HTMLElement {
     if (!view) return;
     if (view.open.has(folder)) view.open.delete(folder);
     else view.open.add(folder);
-    this._render();
+    this._renderNow();
     if (view.open.has(folder)) await this._loadBackupFolder(folder);
   }
   _backupSelectable(folder, row) {
@@ -2855,7 +2863,7 @@ class DRAV2DevLabPanel extends HTMLElement {
     if (checked && row && this._backupSelectable(folder, row)) view.selection.add(key);
     else view.selection.delete(key);
     view.confirm = false;
-    this._render();
+    this._renderNow();
   }
   async _selectProjectBackups(folder, checked) {
     const view = this._backupView;
@@ -2867,7 +2875,7 @@ class DRAV2DevLabPanel extends HTMLElement {
       else view.selection.delete(key);
     }
     view.confirm = false;
-    this._render();
+    this._renderNow();
   }
   async _selectAllBackups(checked) {
     const view = this._backupView;
@@ -2877,7 +2885,7 @@ class DRAV2DevLabPanel extends HTMLElement {
     if (!checked) {
       for (const f of folders) for (const key of [...view.selection]) if (key.startsWith(f.folder + "::")) view.selection.delete(key);
       view.confirm = false;
-      this._render();
+      this._renderNow();
       return;
     }
     for (const f of folders) await this._selectProjectBackups(f.folder, true);
@@ -2892,12 +2900,12 @@ class DRAV2DevLabPanel extends HTMLElement {
       }
     }
     view.confirm = false;
-    this._render();
+    this._renderNow();
   }
   async _deleteSelectedBackups() {
     const view = this._backupView;
     if (!view || view.busy || !view.selection.size || !this._hass) return;
-    if (!view.confirm) { view.confirm = true; this._render(); return; }
+    if (!view.confirm) { view.confirm = true; this._renderNow(); return; }
     const groups = new Map();
     for (const {folder, row} of this._chosenBackups()) {
       if (!groups.has(folder)) groups.set(folder, []);
@@ -2906,7 +2914,7 @@ class DRAV2DevLabPanel extends HTMLElement {
     view.busy = true;
     view.confirm = false;
     view.message = "Sicherungen werden gelöscht …";
-    this._render();
+    this._renderNow();
     let deleted = 0, freed = 0;
     const failed = [];
     for (const [folder, ids] of groups) {
@@ -2926,7 +2934,7 @@ class DRAV2DevLabPanel extends HTMLElement {
     view.message = deleted + " Sicherungen gelöscht · " + this._formatBytes(freed) + " freigegeben." +
       (failed.length ? " Nicht gelöscht – " + failed.join("; ") : "");
     view.busy = false;
-    this._render();
+    this._renderNow();
     for (const folder of groups.keys()) await this._loadBackupFolder(folder, true);
     await this._loadBackupSummary();
   }
@@ -2937,13 +2945,13 @@ class DRAV2DevLabPanel extends HTMLElement {
     if (!repo) return;
     if (!Number.isInteger(n) || n < 3 || n > 100) {
       if (this._backupView) this._backupView.message = "Retention: erlaubt sind 3 bis 100 Sicherungen je Projekt.";
-      this._render();
+      this._renderNow();
       return;
     }
     this._projectSaved.delete(repo);
     return this._projectAction("retention", {repository:repo, backup_retention:n}).then(() => {
       if (this._backupView) this._backupView.message = this._projectMessage;
-      if (this.isConnected) this._render();
+      if (this.isConnected) this._renderNow();
     });
   }
   _autoPrune(input) {
@@ -3085,6 +3093,14 @@ class DRAV2DevLabPanel extends HTMLElement {
         !this._sourceChoicesBusy) {
       return;
     }
+    // Background polling must not close the open backup scope selector or
+    // steal focus from a retention value that is being typed.
+    if (this._backupDialogOpen && !this._backupForceRender && editing &&
+        (editing.id === "backup-scope" ||
+         editing.matches?.("input.retention-inline, input.retention"))) {
+      return;
+    }
+    this._backupForceRender = false;
     // The HA test status can refresh while this dialog is open. Preserve the
     // unsent secret only in the transient password input, never component state.
     const batchReviewScroll = s?.querySelector(".dra-batch-review-table-wrap")?.scrollLeft ?? 0;
@@ -3565,6 +3581,13 @@ class DRAV2DevLabPanel extends HTMLElement {
         !pageScrollPositions.some(([node]) => node === documentScroller))
       pageScrollPositions.push([documentScroller, documentScroller.scrollTop, documentScroller.scrollLeft]);
     const previousProjectScroll = s.querySelector("#project-management-scroll")?.scrollTop ?? 0;
+    // Backup dialog: keep list and dialog scroll positions and unsaved
+    // retention values across the full shadow-tree replacement.
+    const backupDialogTop = s.querySelector("#backup-dialog")?.scrollTop ?? 0;
+    const backupListTop = s.querySelector("#backup-dialog .backup-list")?.scrollTop ?? 0;
+    const backupDrafts = new Map([...s.querySelectorAll("#backup-dialog input.retention-inline, #backup-dialog input.retention")]
+      .map(input => [(input.classList.contains("retention") ? "o:" : "i:") +
+        (input.closest(".backup-retention, .backup-entry")?.querySelector("[data-repo]")?.dataset.repo || ""), input.value]));
     const previousV2SettingsScroll = s.querySelector(".project-v2-settings-scroll")?.scrollTop ?? 0;
     const pendingV2ReadToken = s.querySelector("#source-read-token")?.value || "";
     s.innerHTML = `
@@ -4766,7 +4789,15 @@ class DRAV2DevLabPanel extends HTMLElement {
          }
          .batch-options { max-height:55vh; overflow:auto; }
          .backup-dialog { width:min(100%,960px); }
-         .backup-entry { border:1px solid var(--divider-color,#555); border-radius:10px; margin:10px 0; padding:12px; }
+         .backup-entry { border:1px solid var(--divider-color,#555); border-radius:10px; margin:8px 0; padding:10px 12px; }
+         .backup-entry-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 12px; }
+         .backup-entry-head .backup-stats { margin:0 0 0 auto; }
+         .backup-entry-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; margin-top:8px; }
+         .git-dialog .backup-entry-controls label { display:flex; align-items:center; gap:6px; margin:0; font-size:13px; }
+         .git-dialog .backup-entry-controls input.retention { width:56px; height:30px; min-height:0; margin:0; padding:0 8px;
+           border-radius:8px; border:1px solid #4b5a66; background:#12171b; color:#eef3f6; font-size:13px; box-sizing:border-box; }
+         .git-dialog .backup-entry-controls button.small { height:30px; min-height:0; margin:0; padding:0 12px; font-size:13px; border-radius:8px; }
+         .git-dialog .backup-entry-controls .backup-list-open { margin-left:auto; }
          .backup-entry label { margin-top:8px; }
          .backup-stats { margin:6px 0 2px; font-size:13px; }
          .backup-stats strong { color:var(--primary-text-color,#fff); }
@@ -6600,10 +6631,10 @@ class DRAV2DevLabPanel extends HTMLElement {
     s.querySelector("#backup-delete")?.addEventListener("click", () => this._deleteSelectedBackups());
     s.querySelector("#backup-delete-confirm")?.addEventListener("click", () => this._deleteSelectedBackups());
     s.querySelector("#backup-delete-cancel")?.addEventListener("click", () => {
-      if (this._backupView) { this._backupView.confirm = false; this._render(); }
+      if (this._backupView) { this._backupView.confirm = false; this._renderNow(); }
     });
     s.querySelector("#backup-list-back")?.addEventListener("click", () => {
-      this._backupView = null; this._render(); this._loadBackupSummary();
+      this._backupView = null; this._renderNow(); this._loadBackupSummary();
     });
     s.querySelector("#backup-list-reload")?.addEventListener("click", () => this._reloadBackupList());
     s.querySelector("#dra-backups-open")?.addEventListener("click", event => {
@@ -6636,6 +6667,18 @@ class DRAV2DevLabPanel extends HTMLElement {
     if (batchDialog) batchDialog.scrollTop = batchDialogTop;
     const v2SettingsScroll = s.querySelector(".project-v2-settings-scroll");
     if (v2SettingsScroll) v2SettingsScroll.scrollTop = previousV2SettingsScroll;
+    const backupDialogNode = s.querySelector("#backup-dialog");
+    if (backupDialogNode) {
+      backupDialogNode.scrollTop = backupDialogTop;
+      const backupList = backupDialogNode.querySelector(".backup-list");
+      if (backupList) backupList.scrollTop = backupListTop;
+      for (const input of backupDialogNode.querySelectorAll("input.retention-inline, input.retention")) {
+        const key = (input.classList.contains("retention") ? "o:" : "i:") +
+          (input.closest(".backup-retention, .backup-entry")?.querySelector("[data-repo]")?.dataset.repo || "");
+        const repo = key.slice(2);
+        if (backupDrafts.has(key) && !this._projectSaved.has(repo)) input.value = backupDrafts.get(key);
+      }
+    }
     const v2ReadInput = s.querySelector("#source-read-token");
     if (v2ReadInput) v2ReadInput.value = pendingV2ReadToken;
     const projectScroll = s.querySelector("#project-management-scroll");
