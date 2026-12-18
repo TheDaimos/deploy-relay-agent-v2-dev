@@ -707,6 +707,79 @@ async def async_backups_delete(hass, connection, msg):
 
 
 @websocket_api.websocket_command({
+    probatio.Required("type"): "deploy_relay_v2_dev/backups/rotation_plan",
+    probatio.Required("project_folder"): str,
+    probatio.Required("retain"): int,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def async_backups_rotation_plan(hass, connection, msg):
+    """Dry run: what the retention would delete right now (count and bytes)."""
+    runtime = _runtime(hass)
+    if runtime is None:
+        connection.send_error(msg["id"], "not_ready", "Sicherungsverwaltung nicht bereit")
+        return
+    active = await runtime.deployment.active_transaction_ids()
+    try:
+        result = await hass.async_add_executor_job(partial(
+            backup_manager.rotation_plan, Path(hass.config.config_dir),
+            msg["project_folder"], msg["retain"], active_transactions=active))
+    except backup_manager.BackupManagerError as err:
+        connection.send_error(msg["id"], "rotation_plan_refused", str(err))
+        return
+    except OSError:
+        connection.send_error(msg["id"], "rotation_plan_failed", "Sicherungen nicht lesbar")
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command({
+    probatio.Required("type"): "deploy_relay_v2_dev/backups/rotate",
+    probatio.Required("project_folder"): str,
+    probatio.Required("retain"): int,
+    probatio.Required("expected_ids"): list,
+    probatio.Required("confirm"): bool,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def async_backups_rotate(hass, connection, msg):
+    """Apply the retention now, only for the plan the operator confirmed."""
+    runtime = _runtime(hass)
+    if runtime is None:
+        connection.send_error(msg["id"], "not_ready", "Sicherungsverwaltung nicht bereit")
+        return
+    if msg["confirm"] is not True:
+        connection.send_error(msg["id"], "not_confirmed", "Aufräumen nicht bestätigt")
+        return
+    if len(msg["expected_ids"]) > 1000:
+        connection.send_error(msg["id"], "rotation_refused", "Zu viele Sicherungen")
+        return
+    folder = msg["project_folder"]
+    if runtime.backup_lock.locked():
+        connection.send_error(msg["id"], "backup_busy", "Sicherungsverwaltung beschäftigt")
+        return
+    async with runtime.backup_lock:
+        if await runtime.deployment.project_active(folder):
+            connection.send_error(msg["id"], "project_running",
+                                  "Installation läuft – Aufräumen gesperrt")
+            return
+        active = await runtime.deployment.active_transaction_ids()
+        try:
+            result = await hass.async_add_executor_job(partial(
+                backup_manager.rotate_confirmed, Path(hass.config.config_dir), folder,
+                msg["retain"], [str(i) for i in msg["expected_ids"]],
+                active_transactions=active))
+        except backup_manager.BackupManagerError as err:
+            connection.send_error(msg["id"], "rotation_refused", str(err))
+            return
+        except OSError:
+            connection.send_error(msg["id"], "rotation_failed",
+                                  "Aufräumen fehlgeschlagen – Liste neu laden")
+            return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command({
     probatio.Required("type"): "deploy_relay_v2_dev/projects/auto_prune",
     probatio.Required("repository"): str,
     probatio.Required("enabled"): bool,
@@ -1828,6 +1901,7 @@ def async_register_commands(hass: HomeAssistant) -> None:
                     async_projects_retention, async_projects_preselect,
                     async_projects_auto_prune, async_backups_summary,
                     async_backups_list, async_backups_delete,
+                    async_backups_rotation_plan, async_backups_rotate,
                     async_settings_get, async_settings_save, async_settings_ack_cpu_warning,
                     async_batch_preview, async_batch_install_prepare, async_batch_install_start,
                     async_batch_install_status, async_batch_install_takeover,

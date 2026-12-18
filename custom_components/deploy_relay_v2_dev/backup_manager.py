@@ -31,6 +31,7 @@ from .v1_engine.const import DEPLOY_DATA_DIR
 SUMMARY_SCHEMA = "dra-v2-backup-summary.v1"
 LIST_SCHEMA = "dra-v2-backup-list.v1"
 DELETE_SCHEMA = "dra-v2-backup-delete.v1"
+ROTATION_SCHEMA = "dra-v2-backup-rotation.v1"
 MAX_DELETE = 200
 MAX_FOLDERS = 512
 _FOLDER = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -229,3 +230,44 @@ def rotate(config_root: Path, folder: str, retain: int, *,
             config_root, folder, retain, protected_ids=set(active_transactions))
     except (engine.DeploymentError, LookupError, OSError):
         raise BackupManagerError("Aufräumen fehlgeschlagen") from None
+
+
+def rotation_plan(config_root: Path, folder: str, retain: int, *,
+                  active_transactions: frozenset[str] = frozenset()) -> dict[str, Any]:
+    """Dry run of :func:`rotate`: which valid backups would go and how much space.
+
+    Mirrors ``engine.prune_project_backups``: oldest first, running
+    transactions skipped, orphans untouched.
+    """
+    if type(retain) is not int or not 3 <= retain <= 100:
+        raise BackupManagerError("Ungültige Aufbewahrungszahl")
+    inventory = project_inventory(config_root, folder)
+    rows = inventory["backups"]
+    remove_count = max(0, len(rows) - retain)
+    remove = []
+    for row in reversed(rows):
+        if len(remove) >= remove_count:
+            break
+        if row["backup_id"] in active_transactions:
+            continue
+        remove.append(row)
+    return {
+        "schema": ROTATION_SCHEMA, "project_folder": folder, "retain": retain,
+        "count": len(rows), "orphan_count": inventory["orphan_count"],
+        "remove_ids": [row["backup_id"] for row in remove],
+        "remove_bytes": sum(int(row["disk_bytes"]) for row in remove),
+        "keep_count": len(rows) - len(remove),
+    }
+
+
+def rotate_confirmed(config_root: Path, folder: str, retain: int, expected_ids: list[str], *,
+                     active_transactions: frozenset[str] = frozenset()) -> dict[str, Any]:
+    """Run the rotation only if it still matches the plan the operator confirmed."""
+    plan = rotation_plan(config_root, folder, retain, active_transactions=active_transactions)
+    if sorted(plan["remove_ids"]) != sorted(str(i) for i in expected_ids):
+        raise BackupManagerError("Bestand hat sich geändert – Liste neu laden")
+    if not plan["remove_ids"]:
+        return {**plan, "removed": [], "freed_bytes": 0}
+    removed = rotate(config_root, folder, retain, active_transactions=active_transactions)
+    return {**plan, "removed": removed,
+            "freed_bytes": plan["remove_bytes"] if sorted(removed) == sorted(plan["remove_ids"]) else None}

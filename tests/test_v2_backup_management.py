@@ -220,3 +220,53 @@ class WebSocketContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RotationNowTests(unittest.TestCase):
+    """0.1.133: apply retention on demand with a dry-run plan first."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.config = Path(self._tmp.name)
+        for i in range(8):
+            make_backup(self.config, "gewitterradar", f"dra-{i:03}",
+                        f"2026-12-{i + 1:02}T10:00:00Z", payload_bytes=1000 * (i + 1))
+        make_backup(self.config, "gewitterradar", "dra-broken", "", valid=False)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_plan_names_oldest_and_bytes_without_deleting(self):
+        plan = bm.rotation_plan(self.config, "gewitterradar", 5)
+        self.assertEqual(sorted(plan["remove_ids"]), ["dra-000", "dra-001", "dra-002"])
+        self.assertEqual((plan["count"], plan["keep_count"], plan["orphan_count"]), (8, 5, 1))
+        self.assertGreater(plan["remove_bytes"], 6000)
+        self.assertEqual(bm.project_inventory(self.config, "gewitterradar")["count"], 8)
+
+    def test_confirmed_rotation_deletes_plan_and_keeps_orphans(self):
+        plan = bm.rotation_plan(self.config, "gewitterradar", 5)
+        result = bm.rotate_confirmed(self.config, "gewitterradar", 5, plan["remove_ids"])
+        self.assertEqual(sorted(result["removed"]), sorted(plan["remove_ids"]))
+        self.assertEqual(result["freed_bytes"], plan["remove_bytes"])
+        inv = bm.project_inventory(self.config, "gewitterradar")
+        self.assertEqual((inv["count"], inv["orphan_count"]), (5, 1))
+
+    def test_changed_inventory_refuses_and_deletes_nothing(self):
+        plan = bm.rotation_plan(self.config, "gewitterradar", 5)
+        with self.assertRaises(bm.BackupManagerError):
+            bm.rotate_confirmed(self.config, "gewitterradar", 5, plan["remove_ids"][:2])
+        self.assertEqual(bm.project_inventory(self.config, "gewitterradar")["count"], 8)
+
+    def test_running_transaction_is_skipped_and_bounds_checked(self):
+        plan = bm.rotation_plan(self.config, "gewitterradar", 5,
+                                active_transactions=frozenset({"dra-000"}))
+        self.assertNotIn("dra-000", plan["remove_ids"])
+        self.assertEqual(len(plan["remove_ids"]), 3)
+        for bad in (2, 101):
+            with self.assertRaises(bm.BackupManagerError):
+                bm.rotation_plan(self.config, "gewitterradar", bad)
+
+    def test_nothing_to_do(self):
+        plan = bm.rotation_plan(self.config, "gewitterradar", 10)
+        self.assertEqual(plan["remove_ids"], [])
+        self.assertEqual(bm.rotate_confirmed(self.config, "gewitterradar", 10, [])["removed"], [])

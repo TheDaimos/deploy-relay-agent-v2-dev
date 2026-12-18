@@ -1,6 +1,6 @@
 /* Separate DRA V2 DEV read-only lab. No V1 custom element or URLs. */
 // Build identity of this actually loaded JavaScript, independent of the HA Python version.
-const DRA_V2_UI_VERSION = "0.1.132";
+const DRA_V2_UI_VERSION = "0.1.133";
 const G2_TEST_PYTHON_VERSION = DRA_V2_UI_VERSION;
 class DRAV2DevLabPanel extends HTMLElement {
   constructor() {
@@ -2655,6 +2655,9 @@ class DRAV2DevLabPanel extends HTMLElement {
       </label>
       <button class="retention-inline-save ${saved ? "retention-saved" : ""}" data-repo="${this._escapeProject(f.repository)}"
         ${this._projectBusy ? "disabled" : ""}>${saved ? "Gespeichert" : "Speichern"}</button>
+      ${this._backupView ? `<button class="retention-prune" data-folder="${this._escapeProject(f.folder)}"
+        title="Gespeicherte Retention jetzt anwenden – vorher kommt eine Rückfrage"
+        ${this._backupView.busy || this._projectBusy ? "disabled" : ""}>Aufräumen</button>` : ""}
     </span>`;
   }
   _renderBackupList() {
@@ -2753,6 +2756,7 @@ class DRAV2DevLabPanel extends HTMLElement {
           <button id="backup-delete-confirm" class="backup-danger">Ja, endgültig löschen</button>
           <button id="backup-delete-cancel">Abbrechen</button>
         </div></div>` : ""}
+      ${this._rotationConfirmHtml()}
       <p class="note" role="status">${this._escapeProject(view.message)}</p>
       <div class="backup-list">${tree}</div>
       <div class="dialog-actions">
@@ -2936,7 +2940,7 @@ class DRAV2DevLabPanel extends HTMLElement {
   async _deleteSelectedBackups() {
     const view = this._backupView;
     if (!view || view.busy || !view.selection.size || !this._hass) return;
-    if (!view.confirm) { view.confirm = true; this._renderNow(); return; }
+    if (!view.confirm) { view.confirm = true; view.rotation = null; this._renderNow(); return; }
     const groups = new Map();
     for (const {folder, row} of this._chosenBackups()) {
       if (!groups.has(folder)) groups.set(folder, []);
@@ -2982,6 +2986,80 @@ class DRAV2DevLabPanel extends HTMLElement {
     this._renderNow();
     for (const folder of groups.keys()) await this._loadBackupFolder(folder, true);
     await this._loadBackupSummary();
+  }
+  _rotationConfirmHtml() {
+    const rot = this._backupView?.rotation;
+    if (!rot?.plan) return "";
+    const plan = rot.plan;
+    const n = plan.remove_ids.length;
+    return `<div class="backup-confirm" role="alertdialog">
+      <strong>${this._escapeProject(rot.label)}: Retention ${plan.retain} jetzt anwenden?</strong>
+      <p class="note">${plan.count} vorhanden · <b>${n} werden gelöscht (${this._formatBytes(plan.remove_bytes)})</b> · ${plan.keep_count} bleiben.
+        Gelöscht werden die ältesten; gelöschte Sicherungen können nicht wiederhergestellt werden.${plan.orphan_count ?
+        " " + plan.orphan_count + " nicht zuordenbare Ordner bleiben unberührt." : ""}</p>
+      <div class="dialog-actions">
+        <button id="rotation-confirm" class="backup-danger">Ja, ${n} löschen · ${this._formatBytes(plan.remove_bytes)} freigeben</button>
+        <button id="rotation-cancel">Abbrechen</button>
+      </div></div>`;
+  }
+  async _rotationPlan(folder) {
+    const view = this._backupView;
+    if (!view || view.busy || !this._hass) return;
+    const f = this._backupFolders().find(item => item.folder === folder);
+    if (!f) return;
+    const input = [...(this.shadowRoot?.querySelectorAll?.(".retention-prune") || [])]
+      .find(button => button.dataset?.folder === folder)
+      ?.closest?.(".backup-retention")?.querySelector("input.retention-inline");
+    const retain = Number(f.retention) || 10;
+    if (input && Number(input.value) !== retain) {
+      view.message = f.label + ": Retention erst speichern, dann aufräumen.";
+      this._renderNow();
+      return;
+    }
+    view.confirm = false;
+    view.busy = true;
+    view.rotation = null;
+    view.message = f.label + ": Aufräumen wird berechnet …";
+    this._renderNow();
+    try {
+      const plan = await this._hass.callWS({type:"deploy_relay_v2_dev/backups/rotation_plan",
+        project_folder:folder, retain});
+      if (!plan.remove_ids?.length) {
+        view.message = f.label + ": nichts zu tun – " + plan.count + " Sicherungen, Retention " + plan.retain + ".";
+      } else {
+        view.rotation = {folder, label:f.label, plan};
+        view.message = "";
+      }
+    } catch (error) {
+      view.message = f.label + ": " + (error?.message || "Aufräumen nicht möglich");
+    } finally {
+      view.busy = false;
+      this._renderNow();
+    }
+  }
+  async _rotationRun() {
+    const view = this._backupView;
+    const rot = view?.rotation;
+    if (!rot || view.busy || !this._hass) return;
+    view.busy = true;
+    view.message = rot.label + ": " + rot.plan.remove_ids.length + " Sicherungen werden gelöscht …";
+    this._renderNow();
+    try {
+      const result = await this._hass.callWS({type:"deploy_relay_v2_dev/backups/rotate",
+        project_folder:rot.folder, retain:rot.plan.retain, expected_ids:rot.plan.remove_ids, confirm:true});
+      const freed = result.freed_bytes == null ? "" : " · " + this._formatBytes(result.freed_bytes) + " freigegeben";
+      view.message = rot.label + ": " + (result.removed?.length || 0) + " Sicherungen gelöscht" + freed +
+        " · " + result.keep_count + " verbleiben.";
+      for (const id of result.removed || []) view.selection.delete(this._backupKey(rot.folder, id));
+    } catch (error) {
+      view.message = rot.label + ": " + (error?.message || "Aufräumen fehlgeschlagen") + " – nichts gelöscht.";
+    } finally {
+      view.rotation = null;
+      view.busy = false;
+      this._renderNow();
+    }
+    await this._loadBackupSummary();
+    if (view.lists[rot.folder]) await this._loadBackupFolder(rot.folder, true);
   }
   _retentionInline(button) {
     const repo = button?.dataset?.repo;
@@ -4880,6 +4958,8 @@ class DRAV2DevLabPanel extends HTMLElement {
          .backup-node-toggle svg.open { transform:rotate(90deg); }
          .backup-node-stat { font-size:13px; color:var(--secondary-text-color,#b0c3cf); }
          .backup-node-head { flex-wrap:wrap; }
+         .git-dialog .backup-retention button.retention-prune { background:transparent; border:1px solid #d9973f; color:#f0c27a; }
+         .git-dialog .backup-retention button.retention-prune:hover:not(:disabled) { background:rgba(217,151,63,.15); }
          .backup-retention { display:flex; align-items:center; gap:8px; font-size:13px; margin-left:auto; }
          .git-dialog .backup-retention label { display:flex; align-items:center; gap:6px; margin:0; }
          .git-dialog .backup-retention input.retention-inline { width:56px; height:30px; min-height:0; margin:0;
@@ -6688,6 +6768,16 @@ class DRAV2DevLabPanel extends HTMLElement {
     s.querySelector("#backup-include-newest")?.addEventListener("change", event => this._setIncludeNewest(event.target.checked));
     s.querySelector("#backup-delete")?.addEventListener("click", () => this._deleteSelectedBackups());
     s.querySelector("#backup-delete-confirm")?.addEventListener("click", () => this._deleteSelectedBackups());
+    s.querySelectorAll(".retention-prune")?.forEach(button =>
+      button.addEventListener("click", event => {
+        event.preventDefault();
+        event.stopPropagation();
+        this._rotationPlan(button.dataset.folder);
+      }));
+    s.querySelector("#rotation-confirm")?.addEventListener("click", () => this._rotationRun());
+    s.querySelector("#rotation-cancel")?.addEventListener("click", () => {
+      if (this._backupView) { this._backupView.rotation = null; this._renderNow(); }
+    });
     s.querySelector("#backup-delete-cancel")?.addEventListener("click", () => {
       if (this._backupView) { this._backupView.confirm = false; this._renderNow(); }
     });
