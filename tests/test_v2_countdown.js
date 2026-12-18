@@ -403,7 +403,7 @@ const Panel = elements.get("dra-v2-dev-lab-panel");
 (async function testStepTwoResumesExactServerPreparationBeforeCreatingNewOne() {
   const repo="TheDaimos/gewitterradar";
   const project={project_id:"gewitterradar",repository:repo,active:true};
-  const p=new Panel();p._view="main";p._serverVersion="0.1.133";
+  const p=new Panel();p._view="main";p._serverVersion="0.1.134";
   p._hass={callWS:async()=>{throw Error("no real installation");}};
   p._selectedMainRepo=repo;p._projects=[project];
   p._mainSourceRef="feature/v4.14-monitored-areas";
@@ -1238,7 +1238,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
   await probe._sourceCheck({dataset:{repo:"TheDaimos/gewitterradar"}},true);
   assert.equal(calls.length,0);
   assert.match(probe._sourceMessage,/Python-Laufzeit 0.2.64/);
-  probe._serverVersion = "0.1.133";
+  probe._serverVersion = "0.1.134";
   probe._render();
   assert.match(probe.shadowRoot.innerHTML,/Oberfläche und Laufzeit stimmen überein/);
   await probe._sourceCheck({dataset:{repo:"TheDaimos/gewitterradar"}},true);
@@ -1443,9 +1443,9 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
   // At initial load no HA version may be claimed before the admin state reply.
   assert.match(versions.shadowRoot.innerHTML,/id="dra-version" class="dra-version pending"/);
   assert.match(versions.shadowRoot.innerHTML,/Oberfläche/);
-  assert.match(versions.shadowRoot.innerHTML,/V0\.1\.133 DEV/);
+  assert.match(versions.shadowRoot.innerHTML,/V0\.1\.134 DEV/);
   assert.match(versions.shadowRoot.innerHTML,/HA-Laufzeit: Noch nicht ermittelt/);
-  assert.doesNotMatch(versions.shadowRoot.innerHTML,/HA-Laufzeit: V0\.1\.133 DEV/);
+  assert.doesNotMatch(versions.shadowRoot.innerHTML,/HA-Laufzeit: V0\.1\.134 DEV/);
 
   const requests = [];
   versions._hass = {async callWS(request) {
@@ -1453,7 +1453,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
     if (request.type === "deploy_relay_v2_dev/deployment/status") {
       return {schema:"dra-v2-install-status.v1",job:null};
     }
-    return {version:"0.1.133",operations:[],projects:[]};
+    return {version:"0.1.134",operations:[],projects:[]};
   }};
   await versions._refresh();
   assert.deepEqual(requests,[
@@ -1463,14 +1463,14 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
     "deploy_relay_v2_dev/deployment/audit"
   ]);
   assert.match(versions.shadowRoot.innerHTML,/id="dra-version" class="dra-version matched"/);
-  assert.match(versions.shadowRoot.innerHTML,/HA-Laufzeit: V0\.1\.133 DEV/);
+  assert.match(versions.shadowRoot.innerHTML,/HA-Laufzeit: V0\.1\.134 DEV/);
   assert.doesNotMatch(versions.shadowRoot.innerHTML,/Abweichung ·/);
 
   versions._hass = {async callWS() {return {version:"0.2.71",operations:[],projects:[]};}};
   await versions._refresh();
   assert.match(versions.shadowRoot.innerHTML,/id="dra-version" class="dra-version mismatch"/);
   assert.match(versions.shadowRoot.innerHTML,/Abweichung · HA-Laufzeit: V0\.2\.71 DEV/);
-  assert.match(versions.shadowRoot.innerHTML,/class="dra-version-number">V0\.1\.133 DEV/);
+  assert.match(versions.shadowRoot.innerHTML,/class="dra-version-number">V0\.1\.134 DEV/);
   assert.match(versions.shadowRoot.innerHTML,/aria-label="Versionsübersicht:/);
 
   versions._hass = {async callWS() {throw new Error("backend offline");}};
@@ -2360,4 +2360,28 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
   assert.match(panel._backupView.message, /WeatherRouter: 46 Sicherungen gelöscht · 197,8 MiB freigegeben · 40 verbleiben/);
   assert.equal(panel._backupView.rotation, null);
   console.log("DRA V2 retention apply-now with count and volume confirmation PASS");
+})().catch(error=>{console.error(error);process.exitCode=1;});
+
+(async () => {
+  // 0.1.134: rows the retention would delete are marked; confirmation names the boundary date.
+  const panel = new Panel();
+  panel._projects = [{project_id:"weather_router",name:"WeatherRouter",repository:"TheDaimos/WeatherRouter",backup_retention:3,active:true}];
+  const rows = Array.from({length:6}, (_, i) => ({backup_id:"b" + i, created_at:`2026-11-${String(20 - i).padStart(2, "0")}T10:00:00Z`, disk_bytes:10}));
+  panel._hass = {async callWS(req) {
+    if (req.type.endsWith("/summary")) return {total_bytes:1, unassigned:[], projects:{weather_router:{count:6,orphan_count:0,disk_bytes:1}}};
+    if (req.type.endsWith("/list")) return {newest_id:"b0", count:6, orphan_count:0, disk_bytes:60, running:false, backups:rows, orphans:[]};
+    if (req.type.endsWith("/rotation_plan")) return {retain:3, count:6, orphan_count:0, keep_count:3, remove_ids:["b5","b4","b3"], remove_bytes:30};
+    throw Error(req.type);
+  }};
+  await panel._openBackupBrowser("all");
+  await panel._rotationPlan("weather_router");
+  const html = panel.shadowRoot.innerHTML;
+  assert(panel._backupView.open.has("weather_router"), "project opens for review");
+  assert.equal((html.match(/backup-badge doomed/g) || []).length, 3);
+  assert.match(html, /backup-row nested doomed" data-row="weather_router::b3"/);
+  assert.doesNotMatch(html, /doomed" data-row="weather_router::b2"/);
+  assert.match(html, /Gelöscht wird bis einschließlich <b>17\.11\.2026/);
+  panel._backupView.rotation = null; panel._renderNow();
+  assert.doesNotMatch(panel.shadowRoot.innerHTML, /backup-badge doomed/, "cancel clears marking");
+  console.log("DRA V2 retention preview marks rows and names boundary PASS");
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -1,6 +1,6 @@
 /* Separate DRA V2 DEV read-only lab. No V1 custom element or URLs. */
 // Build identity of this actually loaded JavaScript, independent of the HA Python version.
-const DRA_V2_UI_VERSION = "0.1.133";
+const DRA_V2_UI_VERSION = "0.1.134";
 const G2_TEST_PYTHON_VERSION = DRA_V2_UI_VERSION;
 class DRAV2DevLabPanel extends HTMLElement {
   constructor() {
@@ -2683,7 +2683,8 @@ class DRAV2DevLabPanel extends HTMLElement {
       const meta = [item.source_ref, commit, item.backup_id].filter(Boolean).map(v => this._escapeProject(v)).join(" · ");
       const versions = item.previous_version || item.target_version ?
         (item.previous_version || "?") + " → " + (item.target_version || "?") : "";
-      return `<label class="backup-row ${global ? "nested" : ""}" ${versions ? `title="${this._escapeProject(versions)}"` : ""}>
+      const doomed = !orphan && view.rotation?.folder === folder && view.rotation.doomed?.has(item.backup_id);
+      return `<label class="backup-row ${global ? "nested" : ""} ${doomed ? "doomed" : ""}" data-row="${this._escapeProject(key)}" ${versions ? `title="${this._escapeProject(versions)}"` : ""}>
         <input type="checkbox" class="backup-select" data-key="${this._escapeProject(key)}"
           ${view.selection.has(key) ? "checked" : ""} ${can && !view.busy ? "" : "disabled"}
           aria-label="Sicherung ${this._escapeProject(item.backup_id)} auswählen" />
@@ -2699,6 +2700,7 @@ class DRAV2DevLabPanel extends HTMLElement {
             <span>${orphan ? "Unvollständig · " + this._escapeProject(this._formatBackupTime(item.modified_at)) : this._escapeProject(this._formatBackupTime(item.created_at))}</span>
             <strong>${this._formatBytes(item.disk_bytes)}</strong>
             ${newest ? '<span class="backup-badge newest">Neueste</span>' : ""}
+            ${doomed ? '<span class="backup-badge doomed">wird gelöscht</span>' : ""}
             ${orphan ? '<span class="backup-badge orphan">nicht zuordenbar</span>' : ""}
           </span>
           <span class="backup-meta">${meta}</span>
@@ -2995,7 +2997,8 @@ class DRAV2DevLabPanel extends HTMLElement {
     return `<div class="backup-confirm" role="alertdialog">
       <strong>${this._escapeProject(rot.label)}: Retention ${plan.retain} jetzt anwenden?</strong>
       <p class="note">${plan.count} vorhanden · <b>${n} werden gelöscht (${this._formatBytes(plan.remove_bytes)})</b> · ${plan.keep_count} bleiben.
-        Gelöscht werden die ältesten; gelöschte Sicherungen können nicht wiederhergestellt werden.${plan.orphan_count ?
+        ${rot.boundary ? "Gelöscht wird bis einschließlich <b>" + this._escapeProject(this._formatBackupTime(rot.boundary)) + "</b> (rot markiert)." :
+          "Gelöscht werden die ältesten."} Gelöschte Sicherungen können nicht wiederhergestellt werden.${plan.orphan_count ?
         " " + plan.orphan_count + " nicht zuordenbare Ordner bleiben unberührt." : ""}</p>
       <div class="dialog-actions">
         <button id="rotation-confirm" class="backup-danger">Ja, ${n} löschen · ${this._formatBytes(plan.remove_bytes)} freigeben</button>
@@ -3027,14 +3030,33 @@ class DRAV2DevLabPanel extends HTMLElement {
       if (!plan.remove_ids?.length) {
         view.message = f.label + ": nichts zu tun – " + plan.count + " Sicherungen, Retention " + plan.retain + ".";
       } else {
-        view.rotation = {folder, label:f.label, plan};
+        view.rotation = {folder, label:f.label, plan, doomed:new Set(plan.remove_ids), boundary:null};
         view.message = "";
+        view.open.add(folder);
       }
     } catch (error) {
       view.message = f.label + ": " + (error?.message || "Aufräumen nicht möglich");
     } finally {
       view.busy = false;
       this._renderNow();
+    }
+    const rot = view.rotation;
+    if (!rot || rot.folder !== folder) return;
+    await this._loadBackupFolder(folder);
+    // Newest backup that would go = the boundary; list is newest first.
+    const first = this._backupRows(folder).find(row => rot.doomed.has(row.backup_id));
+    rot.boundary = first?.created_at || null;
+    this._renderNow();
+    if (first) {
+      const key = this._backupKey(folder, first.backup_id);
+      const row = [...(this.shadowRoot?.querySelectorAll?.(".backup-row.doomed") || [])]
+        .find(el => el.dataset?.row === key);
+      const list = this.shadowRoot?.querySelector?.(".backup-list");
+      const head = row?.closest?.(".backup-node")?.querySelector?.(".backup-node-head");
+      if (row && list && list.getBoundingClientRect) {
+        const offset = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+        list.scrollTop += offset - (head?.offsetHeight || 0) - 60;
+      }
     }
   }
   async _rotationRun() {
@@ -4934,6 +4956,9 @@ class DRAV2DevLabPanel extends HTMLElement {
          .git-dialog label.backup-row { display:grid; grid-template-columns:22px 28px minmax(0,1fr); gap:10px; align-items:start;
            padding:9px 12px; border-top:1px solid var(--divider-color,#3a3f44); font-size:14px; margin:0; }
          .git-dialog label.backup-row.nested { padding-left:44px; }
+         .git-dialog label.backup-row.doomed { background:rgba(229,115,115,.13); box-shadow:inset 3px 0 0 #e57373; }
+         .git-dialog label.backup-row.doomed .backup-line1 > span:first-child { text-decoration:line-through;
+           text-decoration-color:rgba(229,115,115,.7); }
          .backup-row input { width:18px; height:18px; margin:2px 0 0; }
          .git-dialog .backup-range { width:28px; height:28px; min-height:0; margin:-3px 0 0; padding:0; display:flex;
            align-items:center; justify-content:center; border-radius:8px; border:1px solid #4b5a66;
@@ -4974,6 +4999,7 @@ class DRAV2DevLabPanel extends HTMLElement {
          .backup-badge { display:inline-block; border:1px solid currentColor; border-radius:8px; padding:0 6px;
            margin-left:6px; font-size:11px; }
          .backup-badge.newest { color:#4caf50; }
+         .backup-badge.doomed { color:#ef9a9a; }
          .backup-badge.orphan { color:#ff9800; }
          .backup-section-title { margin:12px 0 4px; font-weight:600; font-size:13px; }
          .backup-confirm { border:1px solid #e57373; border-radius:10px; padding:10px; margin:10px 0; }
