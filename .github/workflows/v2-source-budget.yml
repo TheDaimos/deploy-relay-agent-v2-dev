@@ -40,6 +40,6 @@ jobs:
           assert m["version"] == version
           assert f'const DRA_V2_UI_VERSION = "{version}"' in js
           assert "MAX_BYTES = 150 * 1024 * 1024" in sp
-          assert "MAX_FILES = 1000" in sp and "MAX_TREE = 3000" in sp
+          assert "MAX_FILES = 3000" in sp and "MAX_TREE = 10000" in sp
           print(f"PASS {version} identity, 150 MiB bounded source preview, file/tree guards")
           PY

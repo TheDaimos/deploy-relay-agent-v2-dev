@@ -29,7 +29,7 @@ _ENTRY_KEYS = frozenset({
     "origin", "status", "backup_retention", "batch_preselect",
 })
 _LEGACY_ENTRY_KEYS = _ENTRY_KEYS - {"batch_preselect"}
-_EXTENDED_KEYS = _ENTRY_KEYS | {"active", "note", "access_mode"}
+_EXTENDED_KEYS = _ENTRY_KEYS | {"active", "note", "access_mode", "auto_prune"}
 
 
 class CatalogError(ValueError):
@@ -82,6 +82,9 @@ def sanitize_entry(row: object) -> dict[str, object]:
     note = row.get("note", "")
     if type(active) is not bool or type(note) is not str or len(note) > 500 or any(ord(c) < 32 and c not in (chr(10), chr(9)) for c in note):
         raise CatalogError("invalid project settings")
+    auto_prune = row.get("auto_prune", False)
+    if type(auto_prune) is not bool:
+        raise CatalogError("invalid automatic rotation flag")
     access_mode = row.get("access_mode", "read_only")
     if access_mode not in ("read_only", "read_write") or type(access_mode) is not str:
         raise CatalogError("invalid declared access mode")
@@ -90,7 +93,7 @@ def sanitize_entry(row: object) -> dict[str, object]:
         "project_id": row["project_id"], "name": name, "repository": repo,
         "manifest_path": _MANIFEST, "origin": row["origin"],
         "status": "pending_review", "backup_retention": retention,
-        "batch_preselect": preselect,
+        "batch_preselect": preselect, "auto_prune": auto_prune,
     }
 
 
@@ -317,6 +320,21 @@ class ProjectCatalog:
             rows[found] = sanitize_entry({**rows[found], "backup_retention": retention})
             await self._save(rows)
             return dict(rows[found])
+
+    async def set_auto_prune(self, repository: str, enabled: bool) -> dict[str, object]:
+        """Opt-in automatic backup rotation; disabled by default."""
+        repo = normalize_repo(repository)
+        if type(enabled) is not bool:
+            raise CatalogError("invalid automatic rotation flag")
+        async with self._lock:
+            rows = self.list()
+            idx = next((i for i, x in enumerate(rows)
+                        if x["repository"].casefold() == repo.casefold()), None)
+            if idx is None:
+                raise CatalogError("project not found")
+            rows[idx] = sanitize_entry({**rows[idx], "auto_prune": enabled})
+            await self._save(rows)
+            return dict(rows[idx])
 
     async def set_batch_preselect(self, repository: str, enabled: bool) -> dict[str, object]:
         repo = normalize_repo(repository)

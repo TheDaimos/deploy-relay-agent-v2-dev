@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 import probatio
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
@@ -13,6 +14,7 @@ from .source_preflight import PreflightError
 from .source_diagnostics import (SourceDiagnosticsError, classify_source_failure, resource_snapshot)
 from .target_ownership import TargetClaimError, assess_target_claims
 
+from . import backup_manager
 from .const import DOMAIN, VERSION
 from .operation_model import OperationContractError, OperationPhase
 from .git_measurement_export import GitMeasurementError
@@ -578,6 +580,117 @@ async def async_projects_retention(hass, connection, msg):
         "backups_deleted": 0,
     })
 
+
+
+def _backup_folders(runtime) -> list[str]:
+    return [str(p["project_id"]) for p in runtime.projects.list()]
+
+
+@websocket_api.websocket_command({
+    probatio.Required("type"): "deploy_relay_v2_dev/backups/summary",
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def async_backups_summary(hass, connection, msg):
+    """Read-only count and real disk usage per project backup folder."""
+    runtime = _runtime(hass)
+    if runtime is None:
+        connection.send_error(msg["id"], "not_ready", "Sicherungsverwaltung nicht bereit")
+        return
+    try:
+        folders = _backup_folders(runtime)
+        result = await hass.async_add_executor_job(partial(
+            backup_manager.summary, Path(hass.config.config_dir), folders))
+    except (CatalogError, backup_manager.BackupManagerError, OSError):
+        connection.send_error(msg["id"], "backup_inventory_failed", "Sicherungen nicht lesbar")
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command({
+    probatio.Required("type"): "deploy_relay_v2_dev/backups/list",
+    probatio.Required("project_folder"): str,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def async_backups_list(hass, connection, msg):
+    runtime = _runtime(hass)
+    if runtime is None:
+        connection.send_error(msg["id"], "not_ready", "Sicherungsverwaltung nicht bereit")
+        return
+    try:
+        result = await hass.async_add_executor_job(partial(
+            backup_manager.project_inventory, Path(hass.config.config_dir),
+            msg["project_folder"]))
+        result["running"] = await runtime.deployment.project_active(msg["project_folder"])
+    except (backup_manager.BackupManagerError, OSError):
+        connection.send_error(msg["id"], "backup_inventory_failed", "Sicherungen nicht lesbar")
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command({
+    probatio.Required("type"): "deploy_relay_v2_dev/backups/delete",
+    probatio.Required("project_folder"): str,
+    probatio.Required("backup_ids"): list,
+    probatio.Optional("include_newest", default=False): bool,
+    probatio.Required("confirm"): bool,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def async_backups_delete(hass, connection, msg):
+    """Explicitly confirmed deletion of selected V2 backups; all or nothing."""
+    runtime = _runtime(hass)
+    if runtime is None:
+        connection.send_error(msg["id"], "not_ready", "Sicherungsverwaltung nicht bereit")
+        return
+    if msg["confirm"] is not True:
+        connection.send_error(msg["id"], "not_confirmed", "Löschung nicht bestätigt")
+        return
+    folder = msg["project_folder"]
+    if runtime.backup_lock.locked():
+        connection.send_error(msg["id"], "backup_busy", "Sicherungsverwaltung beschäftigt")
+        return
+    async with runtime.backup_lock:
+        if await runtime.deployment.project_active(folder):
+            connection.send_error(msg["id"], "project_running",
+                                  "Installation läuft – Löschen gesperrt")
+            return
+        active = await runtime.deployment.active_transaction_ids()
+        try:
+            result = await hass.async_add_executor_job(partial(
+                backup_manager.delete_backups, Path(hass.config.config_dir), folder,
+                list(msg["backup_ids"]), include_newest=msg["include_newest"],
+                active_transactions=active))
+        except backup_manager.BackupManagerError as err:
+            connection.send_error(msg["id"], "backup_delete_refused", str(err))
+            return
+        except OSError:
+            connection.send_error(msg["id"], "backup_delete_failed",
+                                  "Löschen fehlgeschlagen – Liste neu laden")
+            return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command({
+    probatio.Required("type"): "deploy_relay_v2_dev/projects/auto_prune",
+    probatio.Required("repository"): str,
+    probatio.Required("enabled"): bool,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def async_projects_auto_prune(hass, connection, msg):
+    """Opt-in automatic rotation after successful installations."""
+    runtime = _runtime(hass)
+    if runtime is None:
+        connection.send_error(msg["id"], "not_ready", "Projektverwaltung nicht bereit")
+        return
+    try:
+        record = await runtime.projects.set_auto_prune(msg["repository"], msg["enabled"])
+    except CatalogError:
+        connection.send_error(msg["id"], "invalid_auto_prune", "Einstellung nicht gespeichert")
+        return
+    connection.send_result(msg["id"], {"project": record, "projects": _project_list(runtime)})
 
 
 @websocket_api.websocket_command({
@@ -1676,6 +1789,8 @@ def async_register_commands(hass: HomeAssistant) -> None:
                     async_projects_import_v1, async_projects_add, async_projects_manage,
                     async_projects_token,
                     async_projects_retention, async_projects_preselect,
+                    async_projects_auto_prune, async_backups_summary,
+                    async_backups_list, async_backups_delete,
                     async_settings_get, async_settings_save, async_settings_ack_cpu_warning,
                     async_batch_preview, async_batch_install_prepare, async_batch_install_start,
                     async_batch_install_status, async_batch_install_takeover,

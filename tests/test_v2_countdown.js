@@ -403,7 +403,7 @@ const Panel = elements.get("dra-v2-dev-lab-panel");
 (async function testStepTwoResumesExactServerPreparationBeforeCreatingNewOne() {
   const repo="TheDaimos/gewitterradar";
   const project={project_id:"gewitterradar",repository:repo,active:true};
-  const p=new Panel();p._view="main";p._serverVersion="0.1.126";
+  const p=new Panel();p._view="main";p._serverVersion="0.1.127";
   p._hass={callWS:async()=>{throw Error("no real installation");}};
   p._selectedMainRepo=repo;p._projects=[project];
   p._mainSourceRef="feature/v4.14-monitored-areas";
@@ -1238,7 +1238,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
   await probe._sourceCheck({dataset:{repo:"TheDaimos/gewitterradar"}},true);
   assert.equal(calls.length,0);
   assert.match(probe._sourceMessage,/Python-Laufzeit 0.2.64/);
-  probe._serverVersion = "0.1.126";
+  probe._serverVersion = "0.1.127";
   probe._render();
   assert.match(probe.shadowRoot.innerHTML,/Oberfläche und Laufzeit stimmen überein/);
   await probe._sourceCheck({dataset:{repo:"TheDaimos/gewitterradar"}},true);
@@ -1443,9 +1443,9 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
   // At initial load no HA version may be claimed before the admin state reply.
   assert.match(versions.shadowRoot.innerHTML,/id="dra-version" class="dra-version pending"/);
   assert.match(versions.shadowRoot.innerHTML,/Oberfläche/);
-  assert.match(versions.shadowRoot.innerHTML,/V0\.1\.126 DEV/);
+  assert.match(versions.shadowRoot.innerHTML,/V0\.1\.127 DEV/);
   assert.match(versions.shadowRoot.innerHTML,/HA-Laufzeit: Noch nicht ermittelt/);
-  assert.doesNotMatch(versions.shadowRoot.innerHTML,/HA-Laufzeit: V0\.1\.126 DEV/);
+  assert.doesNotMatch(versions.shadowRoot.innerHTML,/HA-Laufzeit: V0\.1\.127 DEV/);
 
   const requests = [];
   versions._hass = {async callWS(request) {
@@ -1453,7 +1453,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
     if (request.type === "deploy_relay_v2_dev/deployment/status") {
       return {schema:"dra-v2-install-status.v1",job:null};
     }
-    return {version:"0.1.126",operations:[],projects:[]};
+    return {version:"0.1.127",operations:[],projects:[]};
   }};
   await versions._refresh();
   assert.deepEqual(requests,[
@@ -1463,14 +1463,14 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
     "deploy_relay_v2_dev/deployment/audit"
   ]);
   assert.match(versions.shadowRoot.innerHTML,/id="dra-version" class="dra-version matched"/);
-  assert.match(versions.shadowRoot.innerHTML,/HA-Laufzeit: V0\.1\.126 DEV/);
+  assert.match(versions.shadowRoot.innerHTML,/HA-Laufzeit: V0\.1\.127 DEV/);
   assert.doesNotMatch(versions.shadowRoot.innerHTML,/Abweichung ·/);
 
   versions._hass = {async callWS() {return {version:"0.2.71",operations:[],projects:[]};}};
   await versions._refresh();
   assert.match(versions.shadowRoot.innerHTML,/id="dra-version" class="dra-version mismatch"/);
   assert.match(versions.shadowRoot.innerHTML,/Abweichung · HA-Laufzeit: V0\.2\.71 DEV/);
-  assert.match(versions.shadowRoot.innerHTML,/class="dra-version-number">V0\.1\.126 DEV/);
+  assert.match(versions.shadowRoot.innerHTML,/class="dra-version-number">V0\.1\.127 DEV/);
   assert.match(versions.shadowRoot.innerHTML,/aria-label="Versionsübersicht:/);
 
   versions._hass = {async callWS() {throw new Error("backend offline");}};
@@ -2200,3 +2200,59 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
   assert.match(panel.shadowRoot.innerHTML,/class="dra-batch-observer-details" >|class="dra-batch-observer-details">/);
   console.log("DRA V2 batch status expansion survives HA polling PASS");
 })();
+
+(async () => {
+  // 0.1.127 backup management: overview stats, list, selection, protected newest, confirmed delete.
+  const panel = new Panel();
+  panel._projects = [{project_id:"gewitterradar",name:"Gewitterradar",repository:"TheDaimos/gewitterradar",
+    backup_retention:10,auto_prune:false,active:true,batch_preselect:true}];
+  const calls = [];
+  const list = () => ({schema:"dra-v2-backup-list.v1",project_folder:"gewitterradar",running:false,
+    newest_id:"dra-3",count:3,orphan_count:1,disk_bytes:5*1024*1024,
+    backups:[{backup_id:"dra-3",created_at:"2026-12-03T10:00:00Z",disk_bytes:1024,source_ref:"deploy/dev",
+               source_commit:"c".repeat(40),previous_version:"4.14.1",target_version:"4.14.2",restore_capable:true},
+             {backup_id:"dra-2",created_at:"2026-12-02T10:00:00Z",disk_bytes:2048,restore_capable:true},
+             {backup_id:"dra-1",created_at:"2026-12-01T10:00:00Z",disk_bytes:4096,restore_capable:true}],
+    orphans:[{backup_id:"dra-x",modified_at:"2026-11-30T10:00:00Z",disk_bytes:8192}]});
+  panel._hass = {async callWS(req) {
+    calls.push(req);
+    if (req.type === "deploy_relay_v2_dev/backups/summary")
+      return {schema:"dra-v2-backup-summary.v1",total_bytes:5*1024*1024,unassigned:[],
+        projects:{gewitterradar:{count:3,orphan_count:1,disk_bytes:5*1024*1024}}};
+    if (req.type === "deploy_relay_v2_dev/backups/list") return list();
+    if (req.type === "deploy_relay_v2_dev/backups/delete") {
+      assert.equal(req.confirm, true);
+      assert.equal(req.include_newest, false);
+      assert.deepEqual([...req.backup_ids].sort(), ["dra-1","dra-2","dra-x"]);
+      return {schema:"dra-v2-backup-delete.v1",deleted:req.backup_ids,freed_bytes:14336};
+    }
+    throw Error("unexpected " + req.type);
+  }};
+  panel._openBackupDialog();
+  await new Promise(r => setTimeout(r, 0));
+  assert.match(panel.shadowRoot.innerHTML, /<strong>3<\/strong> Sicherungen · <strong>5,0 MiB<\/strong> belegt/);
+  assert.match(panel.shadowRoot.innerHTML, /1 nicht zuordenbar/);
+  assert.match(panel.shadowRoot.innerHTML, /class="backup-auto-prune"[^>]*data-repo="TheDaimos\/gewitterradar"/);
+  assert.doesNotMatch(panel.shadowRoot.innerHTML, /Erst nach Einführung echter V2-Sicherungen/);
+  await panel._openBackupList("gewitterradar", "Gewitterradar");
+  assert.match(panel.shadowRoot.innerHTML, /Sicherungen · Gewitterradar/);
+  assert.match(panel.shadowRoot.innerHTML, /4\.14\.1 → 4\.14\.2/);
+  assert.match(panel.shadowRoot.innerHTML, /backup-badge newest">Neueste/);
+  panel._selectAllBackups(true);
+  assert.deepEqual([...panel._backupView.selection].sort(), ["dra-1","dra-2","dra-x"], "newest stays protected");
+  panel._toggleBackup("dra-3", true);
+  assert(!panel._backupView.selection.has("dra-3"));
+  assert.match(panel.shadowRoot.innerHTML, /Ausgewählte löschen \(3 · 14,0 KiB\)/);
+  await panel._deleteSelectedBackups();
+  assert.equal(calls.filter(c => c.type.endsWith("/delete")).length, 0, "first click only asks");
+  assert.match(panel.shadowRoot.innerHTML, /endgültig löschen\?/);
+  await panel._deleteSelectedBackups();
+  assert.equal(calls.filter(c => c.type.endsWith("/delete")).length, 1);
+  assert.match(panel._backupView.message, /3 Sicherungen gelöscht · 14,0 KiB freigegeben/);
+  panel._setIncludeNewest(true);
+  panel._selectAllBackups(true);
+  assert(panel._backupView.selection.has("dra-3"), "explicit opt-in allows newest");
+  panel._setIncludeNewest(false);
+  assert(!panel._backupView.selection.has("dra-3"));
+  console.log("DRA V2 backup list selection, protection and confirmed deletion PASS");
+})().catch(error=>{console.error(error);process.exitCode=1;});

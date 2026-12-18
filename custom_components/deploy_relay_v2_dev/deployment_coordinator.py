@@ -261,6 +261,13 @@ class DeploymentCoordinator:
                 test_delay_seconds=candidate.test_delay_seconds,
             )
 
+    async def project_active(self, project_id: str) -> bool:
+        """True while a V1 transaction for this backup project is reserved."""
+        return await self._jobs.project_active(project_id)
+
+    async def active_transaction_ids(self) -> frozenset[str]:
+        return await self._jobs.active_transaction_ids()
+
     async def get(self, operation_id: str) -> dict[str, object] | None:
         return await self._jobs.get(operation_id)
 

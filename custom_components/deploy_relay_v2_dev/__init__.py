@@ -1,20 +1,25 @@
 """DRA V2 development lab: harmless read-only tasks on an existing HA-DEV.
 
 This integration is separate from the deploy_relay V1 integration.
-Only opt-in, metadata-only project registration is offered; there are no
-project installation, backup writes or restore commands.
+Project installation runs through the reused V1 engine behind explicit admin
+confirmations. Backup management (inventory, manual deletion and opt-in
+rotation) is limited to the V2-owned backup area.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import partial
 import asyncio
+import logging
+from pathlib import Path
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from . import backup_manager
 from .const import DOMAIN
 from .operation_registry import OperationRegistry
 from .server_deployment_jobs import ServerDeploymentJobs
@@ -34,6 +39,8 @@ from .readonly_benchmark import ReadOnlyMeasurement, ReadOnlySuite
 from .ha_preview_task_factory import PreviewTaskFactory
 from .panel import async_register_panel, async_remove_panel
 from .websocket_api import async_register_commands
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -56,6 +63,7 @@ class LabRuntime:
     deployment: DeploymentCoordinator
     batch: BatchDeployment
     deployment_audit: DeploymentAudit
+    backup_lock: asyncio.Lock
     # A single confirmed restart request is accepted per HA runtime.
     restart_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     restart_pending: bool = False
@@ -137,8 +145,36 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # Never silently discard an unreadable persisted audit trail.
         return False
 
-    async def _save_deployment_audit(_snapshot):
+    backup_lock = asyncio.Lock()
+
+    async def _save_deployment_audit(snapshot):
         await deployment_audit.save()
+        await _rotate_after_success(snapshot)
+
+    async def _rotate_after_success(snapshot):
+        """Opt-in rotation after a verified successful installation only."""
+        if not isinstance(snapshot, dict) or snapshot.get("status") != "success":
+            return
+        folder = snapshot.get("project_key")
+        try:
+            project = next((p for p in projects.list()
+                            if p.get("project_id") == folder), None)
+        except CatalogError:
+            return
+        if project is None or project.get("auto_prune") is not True:
+            return
+        config_root = Path(hass.config.config_dir)
+        async with backup_lock:
+            try:
+                removed = await hass.async_add_executor_job(
+                    partial(backup_manager.rotate, config_root, folder,
+                            project["backup_retention"]))
+            except backup_manager.BackupManagerError:
+                _LOGGER.warning("DRA V2 backup rotation skipped for %s", folder)
+                return
+        if removed:
+            _LOGGER.info("DRA V2 backup rotation removed %d backup(s) for %s",
+                         len(removed), folder)
 
     write_jobs = ServerDeploymentJobs(
         write_registry,
@@ -162,7 +198,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                              PreviewTaskFactory(hass, entry), history=source_job_history),
                          source_job_history=source_job_history,
                          deployment=deployment, batch=batch,
-                         deployment_audit=deployment_audit)
+                         deployment_audit=deployment_audit,
+                         backup_lock=backup_lock)
     store["runtime"] = runtime
     try:
         async_register_commands(hass)
