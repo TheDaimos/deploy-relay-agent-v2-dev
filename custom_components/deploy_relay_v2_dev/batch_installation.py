@@ -19,7 +19,7 @@ from .deployment_coordinator import _require_resolved_v1_transactions
 from .batch_version_summary import prepared_version_summary
 from .operation_model import OperationContractError
 from .server_deployment_jobs import ServerDeploymentJobs
-from .v1_source_bridge import PreparedV1Source, prepare_frozen_v1_source
+from .v1_source_bridge import INVENTORY_CAUSES, PreparedV1Source, prepare_frozen_v1_source
 from .v1_engine.planner import build_plan, _paths_overlap
 
 MAX_BATCH_PROJECTS = 8
@@ -291,8 +291,11 @@ class BatchDeployment:
                     str(exc) if str(exc) in {
                         "inventory_file_limit", "inventory_byte_limit",
                         "inventory_duplicate_paths", "inventory_directory_cycle",
-                        "inventory_unsafe_path", "inventory_read_unavailable"
+                        "inventory_unsafe_path", "inventory_read_unavailable",
+                        "inventory_transient_exhausted",
                     } else None)
+                cause = getattr(exc, "cause", None)
+                self._state["error_cause"] = cause if cause in INVENTORY_CAUSES else None
                 self._state["error_code"] = (
                     "timed_out" if isinstance(exc, TimeoutError) else
                     "target_conflict" if isinstance(exc, OperationContractError) else

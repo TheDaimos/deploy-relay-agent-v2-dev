@@ -12,7 +12,10 @@ from pathlib import Path
 import re
 from typing import Any
 
-from .v1_engine.github_client import GitHubClient, GitHubRateLimitError, GitHubAccessError, GitHubApiError
+from .v1_engine.github_client import (
+    GitHubAccessError, GitHubApiError, GitHubAuthenticationError, GitHubClient,
+    GitHubNotFoundError, GitHubRateLimitError,
+)
 from .v1_engine.manifest import DeploymentManifest, parse_manifest
 from .v1_engine.preview import PreviewResult
 from .parallel_preview import async_build_parallel_preview
@@ -38,6 +41,35 @@ INVENTORY_SAFE_ERRORS = {
 # malformed manifests, unsafe paths, byte limits, authentication, or SHA drift.
 _MAX_INVENTORY_ATTEMPTS = 3
 _INVENTORY_RETRY_DELAYS = (2, 5)
+
+
+# Allowlisted cause labels for diagnostics: no paths, bodies or credentials.
+INVENTORY_CAUSES = frozenset({
+    "github_rate_limited", "github_forbidden", "github_authentication",
+    "github_not_found", "github_server_error", "network_unavailable", "unknown",
+})
+
+
+def inventory_failure_cause(error: BaseException | None) -> str:
+    """Map the underlying GitHub/network failure to a fixed safe label."""
+    cause = getattr(error, "__cause__", None)
+    if isinstance(cause, GitHubRateLimitError):
+        return "github_rate_limited"
+    if isinstance(cause, GitHubAccessError):
+        return "github_forbidden"
+    if isinstance(cause, GitHubAuthenticationError):
+        return "github_authentication"
+    if isinstance(cause, GitHubNotFoundError):
+        return "github_not_found"
+    if isinstance(cause, GitHubApiError):
+        if str(cause) == "GitHub API returned HTTP 429":
+            return "github_rate_limited"
+        if str(cause).startswith("GitHub API returned HTTP 5"):
+            return "github_server_error"
+        return "unknown"
+    if isinstance(cause, (ConnectionError, TimeoutError, OSError)):
+        return "network_unavailable"
+    return "unknown"
 
 
 def _transient_inventory_failure(error: SourceInventoryError) -> bool:
@@ -74,7 +106,8 @@ async def _build_verified_inventory_with_retry(
                 raise
             if attempt + 1 == _MAX_INVENTORY_ATTEMPTS:
                 raise SourceBridgeError(
-                    "inventory_transient_exhausted", check_stage="inventory") from None
+                    "inventory_transient_exhausted", check_stage="inventory",
+                    cause=inventory_failure_cause(exc)) from None
             await asyncio.sleep(_INVENTORY_RETRY_DELAYS[attempt])
     raise SourceBridgeError("inventory_transient_exhausted",
                             check_stage="inventory")
@@ -83,9 +116,11 @@ async def _build_verified_inventory_with_retry(
 class SourceBridgeError(ValueError):
     """Safe stage-labelled failure; never includes tokens or remote payloads."""
 
-    def __init__(self, message: str, *, check_stage: str = "source_reference") -> None:
+    def __init__(self, message: str, *, check_stage: str = "source_reference",
+                 cause: str | None = None) -> None:
         super().__init__(message)
         self.check_stage = check_stage
+        self.cause = cause if cause in INVENTORY_CAUSES else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,9 +178,11 @@ async def prepare_frozen_v1_source(
             session, manifest, source_ref=source_ref,
             source_commit=source_commit, token=token)
     except SourceInventoryError as exc:
+        mapped = INVENTORY_SAFE_ERRORS.get(str(exc))
         raise SourceBridgeError(
-            INVENTORY_SAFE_ERRORS.get(str(exc), "inventory_read_unavailable"),
-            check_stage="inventory") from None
+            mapped or "inventory_read_unavailable",
+            check_stage="inventory",
+            cause=None if mapped else inventory_failure_cause(exc)) from None
     except SourceBridgeError:
         raise
     except Exception:

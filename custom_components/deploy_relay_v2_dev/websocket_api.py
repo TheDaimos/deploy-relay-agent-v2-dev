@@ -582,6 +582,40 @@ async def async_projects_retention(hass, connection, msg):
 
 
 
+async def _deployment_context(runtime) -> dict:
+    """Raw failure context for the export sanitizer; no tokens or paths."""
+    batch = await runtime.batch.status()
+    batch_ctx = None
+    if isinstance(batch, dict) and batch.get("status") not in (None, "idle"):
+        batch_ctx = {
+            "status": batch.get("status"), "error_code": batch.get("error_code"),
+            "check_stage": batch.get("check_stage"),
+            "error_detail": batch.get("error_detail"),
+            "error_cause": batch.get("error_cause"),
+            "project_key": batch.get("project_key"),
+            "current": int(batch.get("current") or 0),
+            "total": int(batch.get("total") or 0),
+        }
+    jobs = []
+    for job in (await runtime.deployment.list())[:8]:
+        jobs.append({
+            "operation_type": job.get("operation_type"),
+            "project_key": job.get("project_key"),
+            "status": job.get("status"), "phase": job.get("phase"),
+            "error_family": job.get("error_family"),
+            "created_at": job.get("created_at"),
+            "finished_at": job.get("finished_at"),
+            "restart_required": bool(job.get("restart_required")),
+        })
+    projects = [{"project_key": str(p["project_id"]),
+                 "configured": bool(runtime.project_auth.status(p["repository"])["configured"])}
+                for p in runtime.projects.list()]
+    return {"schema": "dra-v2-deployment-context.v1", "batch": batch_ctx,
+            "jobs": jobs, "github_read": {
+                "central_configured": bool(runtime.source_auth.configured),
+                "projects": projects}}
+
+
 def _backup_folders(runtime) -> list[str]:
     return [str(p["project_id"]) for p in runtime.projects.list()]
 
@@ -1366,8 +1400,10 @@ async def async_deployment_logs_download(hass, connection, msg):
         connection.send_error(msg["id"], "no_logs", "Noch keine Deployment-Prüfung vorhanden")
         return
     try:
-        result = runtime.git_export.local_download(record, version=VERSION)
-    except GitMeasurementError:
+        result = runtime.git_export.local_download(
+            record, version=VERSION,
+            deployment_context=await _deployment_context(runtime))
+    except (GitMeasurementError, CatalogError):
         connection.send_error(msg["id"], "invalid_logs", "Diagnose nicht exportierbar")
         return
     connection.send_result(msg["id"], result)
@@ -1423,8 +1459,9 @@ async def async_deployment_logs_export(hass, connection, msg):
             return
         source_repository = runtime.source_diagnostics.private_repository_for(record["run_id"])
         result = await runtime.git_export.export(
-            record, version=VERSION, private_source_repository=source_repository)
-    except GitMeasurementError:
+            record, version=VERSION, private_source_repository=source_repository,
+            deployment_context=await _deployment_context(runtime))
+    except (GitMeasurementError, CatalogError):
         connection.send_error(msg["id"], "archive_export_failed",
                               "Privater Diagnoseexport fehlgeschlagen")
         return

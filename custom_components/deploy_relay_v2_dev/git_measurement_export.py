@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 from urllib.parse import quote
 
+from .operation_model import ErrorFamily, OperationStatus, OperationType
 from .source_diagnostics import SCHEMA as SOURCE_DIAGNOSTIC_SCHEMA, sanitize_source_diagnostic
 
 SOURCE_REPOSITORY = "TheDaimos/deploy-relay-agent-v2-dev"
@@ -30,7 +31,7 @@ ROOT = "exports/deploy-relay-agent-v2"
 MEASUREMENT_SCHEMA = "dra-v2-dev-measurement.v2"
 EXPORT_SCHEMA = "dra-v2-dev-git-measurement.v2"
 SCOPE = "HA_PROCESS_WIDE_CPU_NOT_DRA_ONLY"
-MAX_EXPORT_BYTES = 8192
+MAX_EXPORT_BYTES = 16384
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{10,256}\Z")
 HEX_RE = re.compile(r"[0-9a-f]{32}\Z")
 COMMIT_RE = re.compile(r"[0-9a-f]{40}\Z")
@@ -290,10 +291,123 @@ def sanitized_audit(value: object) -> dict:
     return {"schema":AUDIT_SCHEMA,"count":len(records),"records":records}
 
 
+CONTEXT_SCHEMA = "dra-v2-deployment-context.v1"
+_CTX_ID = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
+_CTX_TIME = re.compile(r"[0-9T:.+\-Z]{10,40}\Z")
+_CTX_BATCH_STATUS = frozenset({"idle", "inspecting_sources", "preparing", "prepared",
+    "up_to_date", "queued", "running", "stopped", "success", "failed", "interrupted",
+    "admission_failed", "cancelled"})
+_CTX_ERROR_CODES = frozenset({"source_unavailable", "source_invalid", "timed_out",
+    "target_conflict", "preflight_failed"})
+_CTX_STAGES = frozenset({"source_reference", "manifest", "inventory", "local_comparison",
+    "version_detection", "batch_planning"})
+_CTX_DETAILS = frozenset({
+    "github_http_authentication", "github_http_forbidden", "github_http_not_found",
+    "github_http_rate_limited", "invalid deployment recommendation",
+    "invalid recommendation blob", "invalid recommendation format",
+    "invalid recommended reference", "missing default branch", "repository mismatch",
+    "invalid source entry", "GitHub response could not be verified", "invalid GitHub JSON",
+    "inventory_file_limit", "inventory_byte_limit", "inventory_duplicate_paths",
+    "inventory_directory_cycle", "inventory_unsafe_path", "inventory_read_unavailable",
+    "inventory_transient_exhausted"})
+_CTX_CAUSES = frozenset({"github_rate_limited", "github_forbidden", "github_authentication",
+    "github_not_found", "github_server_error", "network_unavailable", "unknown"})
+_CTX_JOB_TYPES = frozenset(item.value for item in OperationType)
+_CTX_JOB_STATUS = frozenset(item.value for item in OperationStatus)
+_CTX_FAMILIES = frozenset(item.value for item in ErrorFamily)
+
+
+def _ctx_opt(value: object, allowed: frozenset) -> str | None:
+    if value is None:
+        return None
+    if type(value) is not str or value not in allowed:
+        raise GitMeasurementError("invalid deployment context value")
+    return value
+
+
+def _ctx_time(value: object) -> str | None:
+    if value is None:
+        return None
+    if type(value) is not str or not _CTX_TIME.fullmatch(value):
+        raise GitMeasurementError("invalid deployment context time")
+    return value
+
+
+def sanitized_deployment_context(value: object) -> dict:
+    """Allowlisted install/batch failure context; never paths, tokens or bodies."""
+    if (type(value) is not dict or set(value) != {"schema", "batch", "jobs", "github_read"}
+            or value["schema"] != CONTEXT_SCHEMA):
+        raise GitMeasurementError("invalid deployment context")
+    batch = value["batch"]
+    clean_batch = None
+    if batch is not None:
+        if type(batch) is not dict or set(batch) != {
+                "status", "error_code", "check_stage", "error_detail", "error_cause",
+                "project_key", "current", "total"}:
+            raise GitMeasurementError("invalid batch context")
+        if batch["status"] not in _CTX_BATCH_STATUS or type(batch["status"]) is not str:
+            raise GitMeasurementError("invalid batch status")
+        key = batch["project_key"]
+        if key is not None and (type(key) is not str or not _CTX_ID.fullmatch(key)):
+            raise GitMeasurementError("invalid batch project")
+        for count in ("current", "total"):
+            if type(batch[count]) is not int or not 0 <= batch[count] <= 64:
+                raise GitMeasurementError("invalid batch counter")
+        clean_batch = {
+            "status": batch["status"],
+            "error_code": _ctx_opt(batch["error_code"], _CTX_ERROR_CODES),
+            "check_stage": _ctx_opt(batch["check_stage"], _CTX_STAGES),
+            "error_detail": _ctx_opt(batch["error_detail"], _CTX_DETAILS),
+            "error_cause": _ctx_opt(batch["error_cause"], _CTX_CAUSES),
+            "project_key": key, "current": batch["current"], "total": batch["total"],
+        }
+    jobs = value["jobs"]
+    if type(jobs) is not list or len(jobs) > 8:
+        raise GitMeasurementError("invalid job context")
+    clean_jobs = []
+    for job in jobs:
+        if type(job) is not dict or set(job) != {
+                "operation_type", "project_key", "status", "phase", "error_family",
+                "created_at", "finished_at", "restart_required"}:
+            raise GitMeasurementError("invalid job entry")
+        if (type(job["project_key"]) is not str or not _CTX_ID.fullmatch(job["project_key"])
+                or type(job["phase"]) is not str or not _CTX_ID.fullmatch(job["phase"])
+                or type(job["restart_required"]) is not bool):
+            raise GitMeasurementError("invalid job entry")
+        clean_jobs.append({
+            "operation_type": _ctx_opt(job["operation_type"], _CTX_JOB_TYPES),
+            "project_key": job["project_key"],
+            "status": _ctx_opt(job["status"], _CTX_JOB_STATUS),
+            "phase": job["phase"],
+            "error_family": _ctx_opt(job["error_family"], _CTX_FAMILIES),
+            "created_at": _ctx_time(job["created_at"]),
+            "finished_at": _ctx_time(job["finished_at"]),
+            "restart_required": job["restart_required"],
+        })
+    read = value["github_read"]
+    if (type(read) is not dict or set(read) != {"central_configured", "projects"}
+            or type(read["central_configured"]) is not bool
+            or type(read["projects"]) is not list or len(read["projects"]) > 32):
+        raise GitMeasurementError("invalid read access context")
+    clean_projects = []
+    for row in read["projects"]:
+        if (type(row) is not dict or set(row) != {"project_key", "configured"}
+                or type(row["project_key"]) is not str
+                or not _CTX_ID.fullmatch(row["project_key"])
+                or type(row["configured"]) is not bool):
+            raise GitMeasurementError("invalid read access entry")
+        clean_projects.append({"project_key": row["project_key"],
+                               "configured": row["configured"]})
+    return {"schema": CONTEXT_SCHEMA, "batch": clean_batch, "jobs": clean_jobs,
+            "github_read": {"central_configured": read["central_configured"],
+                            "projects": clean_projects}}
+
+
 def archive_document(summary: object, *, version: str, now: datetime,
                      export_id: str, display_name: str = APPLICATION_NAME,
                      source_commit: str | None = None,
-                     private_source_repository: str | None = None) -> dict:
+                     private_source_repository: str | None = None,
+                     deployment_context: object = None) -> dict:
     """Allowlisted diagnostic; repo names ONLY for verified private Git sink."""
     if type(export_id) is not str or not re.fullmatch(r"[0-9a-f]{32}", export_id):
         raise GitMeasurementError("invalid export identifier")
@@ -334,6 +448,8 @@ def archive_document(summary: object, *, version: str, now: datetime,
                 raise GitMeasurementError("unbound private project diagnostics")
             snapshot["private_source_repository"] = validate_archive_repository(
                 private_source_repository)
+        if deployment_context is not None:
+            snapshot["deployment_context"] = sanitized_deployment_context(deployment_context)
         test_id = "V2-SOURCE-PREVIEW"
     elif type(summary) is dict and summary.get("schema") == SUITE_SCHEMA:
         if private_source_repository is not None:
@@ -400,11 +516,13 @@ def archive_path(document: dict) -> str:
 
 def _archive_payload(summary, version: str, now: datetime,
                      export_id: str, display_name: str, source_commit: str | None,
-                     private_source_repository: str | None = None):
+                     private_source_repository: str | None = None,
+                     deployment_context: object = None):
     document = archive_document(
         summary, version=version, now=now, export_id=export_id,
         display_name=display_name, source_commit=source_commit,
         private_source_repository=private_source_repository,
+        deployment_context=deployment_context,
     )
     path = archive_path(document)
     raw = (json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n")
@@ -453,7 +571,7 @@ def _validated_snapshot(value: object) -> tuple[dict, str]:
         expected_note = AUDIT_NOTE
         test_id = "V2-DEPLOYMENT-AUDIT"
         key = "audit"
-    elif (set(value) in (
+    elif (set(value) - {"deployment_context"} in (
         {"schema", "created_at", "component", "version", "mode", "source_diagnostic", "note"},
         {"schema", "created_at", "component", "version", "mode", "source_diagnostic", "note",
          "private_source_repository"},
@@ -518,6 +636,8 @@ def _validated_snapshot(value: object) -> tuple[dict, str]:
     }
     if value["schema"] == "dra-v2-dev-git-source-diagnostic.v1" and private_source_repository is not None:
         rebuilt["private_source_repository"] = private_source_repository
+    if value["schema"] == "dra-v2-dev-git-source-diagnostic.v1" and "deployment_context" in value:
+        rebuilt["deployment_context"] = sanitized_deployment_context(value["deployment_context"])
     return rebuilt, test_id
 
 
@@ -564,7 +684,7 @@ def _validate_pending(value: object) -> dict | None:
                 or set(test) != {"id", "capabilityId", "capabilityUiNumber"}
                 or test["capabilityId"] is not None or test["capabilityUiNumber"] is not None
                 or type(test["id"]) is not str
-                or set(snap) not in (
+                or (set(snap) - {"deployment_context"}) not in (
                     {"schema", "created_at", "component", "version", "mode", "audit", "note"},
                     {"schema", "created_at", "component", "version", "mode", "suite", "note"},
                     {"schema", "created_at", "component", "version", "mode", "measurement", "note"},
@@ -831,7 +951,8 @@ class MeasurementGitExport:
 
     def local_download(self, summary: object, *, version: str,
                        display_name: str = APPLICATION_NAME,
-                       source_commit: str | None = None) -> dict[str, str]:
+                       source_commit: str | None = None,
+                       deployment_context: object = None) -> dict[str, str]:
         """Return a sanitized JSON file independently of GitHub configuration.
 
         A download NEVER touches the queue, uses tokens or sends any network
@@ -842,6 +963,7 @@ class MeasurementGitExport:
         payload = _archive_payload(
             summary, version, now, secrets.token_hex(16),
             display_name, source_commit,
+            deployment_context=deployment_context,
         )
         filename = payload["path"].rsplit("/", 1)[-1]
         return {
@@ -855,7 +977,8 @@ class MeasurementGitExport:
     async def export(self, summary: object, *, version: str,
                      display_name: str = APPLICATION_NAME,
                      source_commit: str | None = None,
-                     private_source_repository: str | None = None) -> dict[str, str]:
+                     private_source_repository: str | None = None,
+                     deployment_context: object = None) -> dict[str, str]:
         async with self._lock:
             if not self._ready:
                 raise GitMeasurementError("central archive unavailable")
@@ -873,6 +996,7 @@ class MeasurementGitExport:
                 summary, version, now, secrets.token_hex(16),
                 display_name, source_commit,
                 private_source_repository=private_source_repository,
+                deployment_context=deployment_context,
             )
             data["repository"] = self._repository
             await self._persist(self._repository, data)

@@ -1,6 +1,6 @@
 /* Separate DRA V2 DEV read-only lab. No V1 custom element or URLs. */
 // Build identity of this actually loaded JavaScript, independent of the HA Python version.
-const DRA_V2_UI_VERSION = "0.1.127";
+const DRA_V2_UI_VERSION = "0.1.128";
 const G2_TEST_PYTHON_VERSION = DRA_V2_UI_VERSION;
 class DRAV2DevLabPanel extends HTMLElement {
   constructor() {
@@ -5402,6 +5402,16 @@ class DRAV2DevLabPanel extends HTMLElement {
                     inventory_read_unavailable:"GitHub-Dateibestand konnte nicht vollständig verifiziert werden",
                     inventory_transient_exhausted:"GitHub-Leseanfragen auch nach begrenzten Wiederholungen nicht erfolgreich (Rate/Netz). Keine Installation gestartet.",
                   })[this._batchStatus.error_detail] || "Quellprüfung konnte nicht verifiziert werden")}</p>` : ""}
+                ${this._batchStatus.error_cause ? `<p><strong>Ursache laut GitHub/Netz:</strong>
+                  ${this._escapeProject(({
+                    github_rate_limited:"GitHub-Abfragegrenze erreicht – Lese-Token für das Projekt hinterlegen oder später erneut versuchen",
+                    github_forbidden:"GitHub meldet 403 – Zugriff verweigert oder sekundäre Drosselung",
+                    github_authentication:"GitHub meldet 401 – Token ungültig oder abgelaufen",
+                    github_not_found:"GitHub meldet 404 – Datei/Repository nicht gefunden oder kein Zugriff",
+                    github_server_error:"GitHub-Serverfehler (5xx) – später erneut versuchen",
+                    network_unavailable:"Netzwerkverbindung zu GitHub unterbrochen oder Zeitüberschreitung",
+                    unknown:"Nicht näher einzugrenzen",
+                  })[this._batchStatus.error_cause] || "Nicht näher einzugrenzen")}</p>` : ""}
                 <p class="note">Diese Angaben stammen aus dem lesbaren Home-Assistant-Auftragsstatus.
                   Ein zusätzlicher Protokollexport ist dafür nicht notwendig. Andere ausgewählte
                   Projekte wurden ebenfalls nicht installiert.</p>
