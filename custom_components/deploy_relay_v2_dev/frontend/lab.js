@@ -1,6 +1,6 @@
 /* Separate DRA V2 DEV read-only lab. No V1 custom element or URLs. */
 // Build identity of this actually loaded JavaScript, independent of the HA Python version.
-const DRA_V2_UI_VERSION = "0.1.134";
+const DRA_V2_UI_VERSION = "0.1.135";
 const G2_TEST_PYTHON_VERSION = DRA_V2_UI_VERSION;
 class DRAV2DevLabPanel extends HTMLElement {
   constructor() {
@@ -1665,6 +1665,20 @@ class DRAV2DevLabPanel extends HTMLElement {
       if (this.isConnected) this._render();
       this._scheduleSourceJobPoll();
     }
+  }
+
+  /* Quellenliste lesbar: Empfehlung zuerst und markiert, Rest gruppiert (Zweige, Tags). Nur Darstellung. */
+  _sourceChoiceOptions(sc) {
+    if (!sc) return "";
+    const opt = (choice, label) => `<option value="${this._escapeProject(choice.ref)}" ${this._mainSourceRef === choice.ref ? "selected" : ""}>${label}</option>`;
+    const line = choice => `${choice.kind === "branch" ? "Zweig" : "Tag"} · ${this._escapeProject(choice.ref)}${choice.ref === sc.default_ref ? " (Standard)" : ""} · ${choice.commit.slice(0,12)}`;
+    const recRef = sc.recommended?.ref;
+    const rec = sc.choices.find(c => c.ref === recRef);
+    const rest = sc.choices.filter(c => c !== rec);
+    const branches = rest.filter(c => c.kind === "branch"), tags = rest.filter(c => c.kind === "tag");
+    return (rec ? `<optgroup label="Empfohlen${sc.recommended.explicit ? " (Projektvorgabe)" : ""}">${opt(rec, "★ " + line(rec))}</optgroup>` : "") +
+      (branches.length ? `<optgroup label="Weitere Zweige (Entwicklung)">${branches.map(c => opt(c, line(c))).join("")}</optgroup>` : "") +
+      (tags.length ? `<optgroup label="Tags">${tags.map(c => opt(c, line(c))).join("")}</optgroup>` : "");
   }
 
   async _loadSourceChoices() {
@@ -5310,11 +5324,7 @@ class DRAV2DevLabPanel extends HTMLElement {
                   <label for="dra-main-choice" style="flex:1;min-width:220px">Git-Zweig oder Tag
                     <select id="dra-main-choice" class="project-text" ${this._sourceChoices && this._sourceChoices.repository === mainProject?.repository ? "" : "disabled"}>
                       <option value="">${this._sourceChoices ? "Quelle auswählen …" : "Zuerst Zweige laden"}</option>
-                      ${(this._sourceChoices && this._sourceChoices.repository === mainProject?.repository ? this._sourceChoices.choices : []).map(choice =>
-                        `<option value="${this._escapeProject(choice.ref)}" ${this._mainSourceRef === choice.ref ? "selected" : ""}>
-                          ${choice.kind === "branch" ? "Zweig" : "Tag"} · ${this._escapeProject(choice.ref)}
-                          ${choice.ref === this._sourceChoices.default_ref ? "(Standard)" : ""} · ${choice.commit.slice(0,12)}
-                        </option>`).join("")}
+                      ${this._sourceChoiceOptions(this._sourceChoices && this._sourceChoices.repository === mainProject?.repository ? this._sourceChoices : null)}
                     </select>
                   </label>
                   <button type="button" id="dra-load-source-choices" ${this._sourceChoicesBusy ? "disabled" : ""}>

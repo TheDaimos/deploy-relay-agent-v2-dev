@@ -126,3 +126,12 @@ class SourceChoicesContract(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RecommendedSourceListTests(unittest.TestCase):
+    def test_recommended_first_and_rest_grouped(self):
+        js = (ROOT / "frontend/lab.js").read_text(encoding="utf-8")
+        self.assertIn("_sourceChoiceOptions(sc)", js)
+        self.assertIn('<optgroup label="Empfohlen', js)
+        self.assertIn('<optgroup label="Weitere Zweige (Entwicklung)">', js)
+        self.assertIn('<optgroup label="Tags">', js)
