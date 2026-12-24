@@ -210,12 +210,31 @@ class V2Settings:
             return self.core_status()
 
     def effective(self) -> dict[str, object]:
-        """Current test lab is unchanged: no parallel/read-write activation."""
-        self.snapshot()
+        """Job concurrency stays single read-only; 0.1.136 applies the worker
+        budget *inside* one job when the administrator chose "controlled"."""
+        data = self.snapshot()
         return {
             "running_mode": "single_readonly_job",
             "active_readonly_limit": 1,
             "mutation_limit": 0,
-            "worker_budget_enforced": False,
+            "worker_budget_enforced": data["mode"] == "controlled",
             "automatic_mode_available": False,
         }
+
+    def parallelism(self) -> dict[str, int]:
+        """Worker budget for one job (0.1.136).
+
+        sequential: behaviour of 0.1.135 (8 simultaneous GitHub reads, at most
+        4 processes for independent groups). controlled: twice the configured
+        max_worker_processes as simultaneous GitHub reads (8–16) and up to that
+        many (max. 4) processes for independent groups. Never more processes
+        than available cores.
+        """
+        data = self.snapshot()
+        workers = int(data["max_worker_processes"])
+        if self._available_cores:
+            workers = min(workers, int(self._available_cores))
+        if data["mode"] != "controlled":
+            return {"io_concurrency": 8, "max_workers": min(4, max(1, workers))}
+        # Processes for independent groups are bounded to 4 by the parallel preview.
+        return {"io_concurrency": max(8, min(16, 2 * workers)), "max_workers": max(1, min(4, workers))}

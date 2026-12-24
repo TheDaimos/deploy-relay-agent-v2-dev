@@ -146,6 +146,7 @@ class DeploymentCoordinator:
         source_commit: str, expected_project_id: str,
         config_root: Path, token: str | None = None,
         test_delay_seconds: int = 0,
+        io_concurrency: int | None = None, max_workers: int | None = None,
     ) -> dict[str, object]:
         """Prepare a new exact-commit V1 comparison, never mutate a target."""
         if (type(test_delay_seconds) is not int or test_delay_seconds not in (0, 10, 20, 30, 60) or
@@ -167,6 +168,8 @@ class DeploymentCoordinator:
                 source_commit=source_commit,
                 expected_project_id=expected_project_id,
                 config_root=config_root, token=token,
+                **({"io_concurrency": io_concurrency} if io_concurrency else {}),
+                **({"max_workers": max_workers} if max_workers else {}),
             )
             changed = prepared.preview.add_count + prepared.preview.change_count + prepared.preview.remove_count
             if not changed:

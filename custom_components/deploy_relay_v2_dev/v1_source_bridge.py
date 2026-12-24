@@ -18,11 +18,17 @@ from .v1_engine.github_client import (
 )
 from .v1_engine.manifest import DeploymentManifest, parse_manifest
 from .v1_engine.preview import PreviewResult
-from .parallel_preview import async_build_parallel_preview
+from .parallel_preview import MAX_WORKERS as PREVIEW_MAX_WORKERS, async_build_parallel_preview
 from .v1_engine.repository import normalize_repository
 from .v1_engine.source_inventory import SourceInventory, SourceInventoryError
 # 0.1.135: same inventory as the V1 engine, but up to 8 files read at once (V1 engine stays unchanged).
 from .parallel_source_inventory import async_build_source_inventory_parallel as async_build_source_inventory
+from .parallel_source_inventory import inventory_concurrency, last_inventory_stats
+from contextvars import ContextVar
+from time import monotonic
+
+# 0.1.136: measured preparation metrics of the current task (no paths, no contents).
+last_prepare_metrics: ContextVar[dict | None] = ContextVar("dra_v2_prepare_metrics", default=None)
 
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 PROJECT = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
@@ -137,6 +143,7 @@ async def prepare_frozen_v1_source(
     source_commit: str, expected_project_id: str,
     config_root: Path, token: str | None = None,
     manifest_path: str = "deploy-relay.json",
+    io_concurrency: int | None = None, max_workers: int | None = None,
 ) -> PreparedV1Source:
     """Build immutable V1 objects for one server-chosen registered project.
 
@@ -175,6 +182,20 @@ async def prepare_frozen_v1_source(
     except Exception:
         raise SourceBridgeError("verified manifest unavailable or invalid",
                                 check_stage="manifest") from None
+    # The caller may pass a dict through the context (shared across task copies).
+    if max_workers is not None:
+        # Independent-group processes stay bounded by the tested parallel preview limit.
+        max_workers = max(1, min(int(max_workers), PREVIEW_MAX_WORKERS))
+    metrics = last_prepare_metrics.get()
+    if metrics is None:
+        metrics = {}
+        last_prepare_metrics.set(metrics)
+    metrics.update(inventory_ms=None, local_comparison_ms=None, files=None,
+                   downloaded=None, from_cache=None,
+                   io_concurrency=io_concurrency or 8, max_workers=max_workers or 4)
+    if io_concurrency is not None:
+        inventory_concurrency.set(io_concurrency)
+    started = monotonic()
     try:
         inventory = await _build_verified_inventory_with_retry(
             session, manifest, source_ref=source_ref,
@@ -190,9 +211,16 @@ async def prepare_frozen_v1_source(
     except Exception:
         raise SourceBridgeError("inventory_read_unavailable",
                                 check_stage="inventory") from None
+    metrics["inventory_ms"] = int((monotonic() - started) * 1000)
+    stats = last_inventory_stats.get()
+    if stats is not None:
+        metrics.update(files=stats.files, downloaded=stats.downloaded,
+                       from_cache=stats.from_cache, io_concurrency=stats.concurrency)
+    started = monotonic()
     try:
         preview = await async_build_parallel_preview(
             manifest, inventory, config_root=config_root,
+            **({"max_workers": max_workers} if max_workers else {}),
         )
     except Exception:
         raise SourceBridgeError("local comparison not safely possible",
@@ -202,4 +230,5 @@ async def prepare_frozen_v1_source(
         inventory.repository.casefold() != normalized.casefold()):
         raise SourceBridgeError("source preview identity mismatch",
                                 check_stage="local_comparison")
+    metrics["local_comparison_ms"] = int((monotonic() - started) * 1000)
     return PreparedV1Source(manifest,inventory,preview)

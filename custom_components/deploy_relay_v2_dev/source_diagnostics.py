@@ -75,7 +75,7 @@ def sanitize_resources(value: object) -> dict:
         type(value["active_readonly_limit"]) is not int or
         value["active_mutation_limit"] != 0 or
         type(value["active_mutation_limit"]) is not int or
-        value["worker_budget_enforced"] is not False):
+        type(value["worker_budget_enforced"]) is not bool):
         raise SourceDiagnosticsError("invalid runtime resource limits")
     return dict(value)
 

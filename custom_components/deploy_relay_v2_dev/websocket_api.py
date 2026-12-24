@@ -22,6 +22,10 @@ from .project_catalog import CatalogError, v1_proposals, normalize_repo
 from .settings import SettingsError
 from .test_version_bump import increase_test_version, TestVersionError, REPOSITORY as TEST_REPO
 import logging
+from datetime import datetime, timezone
+from time import monotonic
+
+from .v1_source_bridge import last_prepare_metrics
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,6 +62,60 @@ def prepare_reason(err: BaseException) -> str:
     if "journal" in text or "transaction" in text:
         return _JOURNAL
     return PREPARE_STAGE_REASONS.get(getattr(err, "check_stage", None) or "", "Installationsvorbereitung nicht möglich")
+
+
+_REASON_CODES = {
+    "project already has running installation": "running_installation",
+    "no project changes to install": "no_changes",
+    "source moved unexpectedly": "source_moved",
+    "source commit not verifiable": "commit_unverified",
+    "inventory_transient_exhausted": "github_unreliable",
+    "inventory_read_unavailable": "github_read_failed",
+    "pinned source ref required": "no_pinned_ref",
+}
+
+
+def prepare_reason_code(err: BaseException) -> str:
+    text = str(err)
+    if text in _REASON_CODES:
+        return _REASON_CODES[text]
+    if "journal" in text or "transaction" in text:
+        return "transaction_journal"
+    stage = getattr(err, "check_stage", None)
+    return {"manifest": "manifest_invalid", "inventory": "github_read_failed",
+            "local_comparison": "local_comparison_failed"}.get(stage or "", "other")
+
+
+PREPARATION_LOG_MAX = 8
+
+
+def _record_preparation(hass, runtime, project_key, outcome, reason_code, scope) -> None:
+    """0.1.136: keep the last preparation runs (memory only) for the diagnostics export."""
+    try:
+        metrics = scope.get("metrics") or {}
+        par = scope.get("par") or {}
+        started = scope.get("started")
+        core = runtime.settings.core_status()
+        conf = runtime.settings.snapshot()
+        entry = {
+            "project_key": project_key, "outcome": outcome, "reason_code": reason_code,
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+            "duration_ms": int((monotonic() - started) * 1000) if started else None,
+            "inventory_ms": metrics.get("inventory_ms"),
+            "local_comparison_ms": metrics.get("local_comparison_ms"),
+            "files": metrics.get("files"), "downloaded": metrics.get("downloaded"),
+            "from_cache": metrics.get("from_cache"),
+            "io_concurrency": metrics.get("io_concurrency") or par.get("io_concurrency"),
+            "max_workers": metrics.get("max_workers") or par.get("max_workers"),
+            "configured_mode": conf.get("mode"),
+            "available_cores": core.get("available_cores"),
+        }
+        log = hass.data.setdefault(DOMAIN, {}).setdefault("preparation_log", [])
+        log.insert(0, entry)
+        del log[PREPARATION_LOG_MAX:]
+        _LOGGER.info("DRA V2 preparation %s: %s", outcome, {k: v for k, v in entry.items() if k != "at"})
+    except Exception:  # diagnostics must never break the preparation answer
+        pass
 
 
 def _runtime(hass: HomeAssistant):
@@ -619,7 +677,7 @@ async def async_projects_retention(hass, connection, msg):
 
 
 
-async def _deployment_context(runtime) -> dict:
+async def _deployment_context(runtime, hass=None) -> dict:
     """Raw failure context for the export sanitizer; no tokens or paths."""
     batch = await runtime.batch.status()
     batch_ctx = None
@@ -647,10 +705,22 @@ async def _deployment_context(runtime) -> dict:
     projects = [{"project_key": str(p["project_id"]),
                  "configured": bool(runtime.project_auth.status(p["repository"])["configured"])}
                 for p in runtime.projects.list()]
-    return {"schema": "dra-v2-deployment-context.v1", "batch": batch_ctx,
-            "jobs": jobs, "github_read": {
-                "central_configured": bool(runtime.source_auth.configured),
-                "projects": projects}}
+    ctx = {"schema": "dra-v2-deployment-context.v1", "batch": batch_ctx,
+           "jobs": jobs, "github_read": {
+               "central_configured": bool(runtime.source_auth.configured),
+               "projects": projects}}
+    if hass is not None:
+        state = hass.data.get(DOMAIN)
+        ctx["preparations"] = list(state.get("preparation_log", [])) if isinstance(state, dict) else []
+        try:
+            ctx["resources"] = {**runtime.settings.parallelism(),
+                                "configured_mode": runtime.settings.snapshot()["mode"],
+                                "configured_worker_processes": runtime.settings.snapshot()["max_worker_processes"],
+                                "available_cores": runtime.settings.core_status().get("available_cores"),
+                                "worker_budget_enforced": runtime.settings.effective()["worker_budget_enforced"]}
+        except Exception:
+            ctx["resources"] = None
+    return ctx
 
 
 def _backup_folders(runtime) -> list[str]:
@@ -1512,7 +1582,7 @@ async def async_deployment_logs_download(hass, connection, msg):
     try:
         result = runtime.git_export.local_download(
             record, version=VERSION,
-            deployment_context=await _deployment_context(runtime))
+            deployment_context=await _deployment_context(runtime, hass))
     except (GitMeasurementError, CatalogError):
         connection.send_error(msg["id"], "invalid_logs", "Diagnose nicht exportierbar")
         return
@@ -1570,7 +1640,7 @@ async def async_deployment_logs_export(hass, connection, msg):
         source_repository = runtime.source_diagnostics.private_repository_for(record["run_id"])
         result = await runtime.git_export.export(
             record, version=VERSION, private_source_repository=source_repository,
-            deployment_context=await _deployment_context(runtime))
+            deployment_context=await _deployment_context(runtime, hass))
     except (GitMeasurementError, CatalogError):
         connection.send_error(msg["id"], "archive_export_failed",
                               "Privater Diagnoseexport fehlgeschlagen")
@@ -1706,6 +1776,10 @@ async def async_install_prepare(hass, connection, msg):
         ref = source_ref(msg["ref"])
         if not ref:
             raise ValueError("pinned source ref required")
+        par = runtime.settings.parallelism()
+        metrics = {}
+        last_prepare_metrics.set(metrics)
+        started = monotonic()
         async with runtime.source_scan_lock:
             report = await asyncio.wait_for(
                 runtime.deployment.prepare(
@@ -1715,21 +1789,26 @@ async def async_install_prepare(hass, connection, msg):
                     config_root=Path(hass.config.config_dir),
                     token=runtime.project_auth.token(repository) or runtime.source_auth.token,
                     test_delay_seconds=msg["test_delay_seconds"],
+                    io_concurrency=par["io_concurrency"], max_workers=par["max_workers"],
                 ), timeout=PREPARE_TIMEOUT_SECONDS)
     except TimeoutError:
+        _record_preparation(hass, runtime, project["project_id"], "timeout", "timeout", locals())
         _LOGGER.warning("DRA V2 install preparation exceeded %s s", PREPARE_TIMEOUT_SECONDS)
         connection.send_error(msg["id"], "preparation_timeout",
                               f"Zeitlimit überschritten ({PREPARE_TIMEOUT_SECONDS // 60} min) – Quelle zu groß oder GitHub zu langsam")
         return
     except (OperationContractError, ValueError, OSError) as err:
         reason = prepare_reason(err)
+        _record_preparation(hass, runtime, project["project_id"], "failed", prepare_reason_code(err), locals())
         _LOGGER.warning("DRA V2 install preparation refused: %s", reason)
         connection.send_error(msg["id"], "preparation_failed", reason)
         return
     except Exception:
+        _record_preparation(hass, runtime, project["project_id"], "failed", "source_unavailable", locals())
         _LOGGER.warning("DRA V2 install preparation: source unavailable")
         connection.send_error(msg["id"], "source_unavailable", "Quelle nicht verfügbar")
         return
+    _record_preparation(hass, runtime, project["project_id"], "success", None, locals())
     connection.send_result(msg["id"], report)
 
 

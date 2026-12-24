@@ -335,7 +335,9 @@ def _ctx_time(value: object) -> str | None:
 
 def sanitized_deployment_context(value: object) -> dict:
     """Allowlisted install/batch failure context; never paths, tokens or bodies."""
-    if (type(value) is not dict or set(value) != {"schema", "batch", "jobs", "github_read"}
+    base = {"schema", "batch", "jobs", "github_read"}
+    if (type(value) is not dict or not base <= set(value)
+            or not set(value) <= base | {"preparations", "resources"}
             or value["schema"] != CONTEXT_SCHEMA):
         raise GitMeasurementError("invalid deployment context")
     batch = value["batch"]
@@ -398,9 +400,73 @@ def sanitized_deployment_context(value: object) -> dict:
             raise GitMeasurementError("invalid read access entry")
         clean_projects.append({"project_key": row["project_key"],
                                "configured": row["configured"]})
-    return {"schema": CONTEXT_SCHEMA, "batch": clean_batch, "jobs": clean_jobs,
-            "github_read": {"central_configured": read["central_configured"],
-                            "projects": clean_projects}}
+    result = {"schema": CONTEXT_SCHEMA, "batch": clean_batch, "jobs": clean_jobs,
+              "github_read": {"central_configured": read["central_configured"],
+                              "projects": clean_projects}}
+    if "preparations" in value:
+        result["preparations"] = sanitized_preparations(value["preparations"])
+    if "resources" in value:
+        result["resources"] = sanitized_prepare_resources(value["resources"])
+    return result
+
+
+# 0.1.136 – multicore / parallel preparation measurements (numbers and fixed codes only).
+_PREP_OUTCOMES = frozenset({"success", "failed", "timeout"})
+_PREP_REASONS = frozenset({"timeout", "running_installation", "no_changes", "source_moved",
+    "commit_unverified", "github_unreliable", "github_read_failed", "no_pinned_ref",
+    "transaction_journal", "manifest_invalid", "local_comparison_failed",
+    "source_unavailable", "other"})
+_PREP_NUMBERS = {"duration_ms": 3_600_000, "inventory_ms": 3_600_000,
+                 "local_comparison_ms": 3_600_000, "files": 100_000, "downloaded": 100_000,
+                 "from_cache": 100_000, "io_concurrency": 64, "max_workers": 64,
+                 "available_cores": 4096}
+_PREP_KEYS = frozenset({"project_key", "outcome", "reason_code", "at", "configured_mode",
+                        *_PREP_NUMBERS})
+
+
+def _prep_number(value: object, limit: int) -> int | None:
+    if value is None:
+        return None
+    if type(value) is not int or not 0 <= value <= limit:
+        raise GitMeasurementError("invalid preparation measurement")
+    return value
+
+
+def sanitized_preparations(value: object) -> list:
+    if type(value) is not list or len(value) > 8:
+        raise GitMeasurementError("invalid preparation log")
+    clean = []
+    for row in value:
+        if type(row) is not dict or set(row) != _PREP_KEYS:
+            raise GitMeasurementError("invalid preparation entry")
+        if (type(row["project_key"]) is not str or not _CTX_ID.fullmatch(row["project_key"])
+                or row["outcome"] not in _PREP_OUTCOMES
+                or row["configured_mode"] not in ("sequential", "controlled", None)):
+            raise GitMeasurementError("invalid preparation entry")
+        entry = {"project_key": row["project_key"], "outcome": row["outcome"],
+                 "reason_code": _ctx_opt(row["reason_code"], _PREP_REASONS),
+                 "at": _ctx_time(row["at"]), "configured_mode": row["configured_mode"]}
+        for key, limit in _PREP_NUMBERS.items():
+            entry[key] = _prep_number(row[key], limit)
+        clean.append(entry)
+    return clean
+
+
+def sanitized_prepare_resources(value: object) -> dict | None:
+    if value is None:
+        return None
+    keys = {"io_concurrency", "max_workers", "configured_mode", "configured_worker_processes",
+            "available_cores", "worker_budget_enforced"}
+    if (type(value) is not dict or set(value) != keys
+            or value["configured_mode"] not in ("sequential", "controlled")
+            or type(value["worker_budget_enforced"]) is not bool):
+        raise GitMeasurementError("invalid preparation resources")
+    return {"io_concurrency": _prep_number(value["io_concurrency"], 64),
+            "max_workers": _prep_number(value["max_workers"], 64),
+            "configured_mode": value["configured_mode"],
+            "configured_worker_processes": _prep_number(value["configured_worker_processes"], 64),
+            "available_cores": _prep_number(value["available_cores"], 4096),
+            "worker_budget_enforced": value["worker_budget_enforced"]}
 
 
 def archive_document(summary: object, *, version: str, now: datetime,
