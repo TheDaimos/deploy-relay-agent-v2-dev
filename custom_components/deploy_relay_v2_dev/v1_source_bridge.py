@@ -20,7 +20,9 @@ from .v1_engine.manifest import DeploymentManifest, parse_manifest
 from .v1_engine.preview import PreviewResult
 from .parallel_preview import async_build_parallel_preview
 from .v1_engine.repository import normalize_repository
-from .v1_engine.source_inventory import SourceInventory, SourceInventoryError, async_build_source_inventory
+from .v1_engine.source_inventory import SourceInventory, SourceInventoryError
+# 0.1.135: same inventory as the V1 engine, but up to 8 files read at once (V1 engine stays unchanged).
+from .parallel_source_inventory import async_build_source_inventory_parallel as async_build_source_inventory
 
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 PROJECT = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")

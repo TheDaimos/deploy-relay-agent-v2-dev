@@ -474,7 +474,7 @@ class DRAV2DevLabPanel extends HTMLElement {
     }
     this._installBusy = true;
     this._installPreparation = null;
-    this._installMessage = "Die V1-Engine prüft die Dateien erneut …";
+    this._installMessage = "Die V1-Engine prüft die Dateien erneut … (bis zu 10 min)";
     this._render();
     try {
       const result = await this._hass.callWS({
@@ -497,8 +497,11 @@ class DRAV2DevLabPanel extends HTMLElement {
       this._installPreparation = result;
       this._installStartUncertain = null;
       this._installMessage = "Vorbereitung abgeschlossen. Noch wurden keine Dateien geändert.";
-    } catch (_error) {
-      this._installMessage = "Vorbereitung fehlgeschlagen. Keine Dateien wurden geändert.";
+    } catch (error) {
+      // 0.1.135: show the server's fixed, redacted reason instead of a blanket message.
+      const known = new Set(["preparation_failed","preparation_timeout","source_unavailable","busy","controller_required","not_permitted","not_ready","self_update_blocked"]);
+      const reason = known.has(error?.code) && typeof error?.message === "string" && error.message.length <= 160 ? error.message : "";
+      this._installMessage = "Vorbereitung fehlgeschlagen" + (reason ? ": " + reason : "") + ". Keine Dateien wurden geändert.";
     } finally {
       this._installBusy = false;
       if (this.isConnected) this._render();

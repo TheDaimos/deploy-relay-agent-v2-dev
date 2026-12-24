@@ -21,6 +21,43 @@ from .git_measurement_export import GitMeasurementError
 from .project_catalog import CatalogError, v1_proposals, normalize_repo
 from .settings import SettingsError
 from .test_version_bump import increase_test_version, TestVersionError, REPOSITORY as TEST_REPO
+import logging
+
+_LOGGER = logging.getLogger(__name__)
+
+# DRA V2 0.1.135: rebuilding the install plan reads every managed file of the
+# frozen commit; large projects need more than the former 120 s.
+PREPARE_TIMEOUT_SECONDS = 600
+# Fixed, redacted reasons shown to the administrator (no paths, tokens or payloads).
+_JOURNAL = "Unvollständiger früherer Installationsvorgang – Prüfung nötig"
+PREPARE_REASONS = {
+    "project already has running installation": "Für dieses Projekt läuft bereits eine Installation",
+    "no project changes to install": "Keine Änderungen zu installieren",
+    "unsafe transaction journal location": _JOURNAL,
+    "invalid transaction journal directory": _JOURNAL,
+    "transaction history exceeds review limit": "Installationsverlauf zu groß – Prüfung nötig",
+    "unrecognized transaction journal entry": _JOURNAL,
+    "source moved unexpectedly": "Quelle hat sich seit der Vorschau verändert",
+    "source commit not verifiable": "Commit bei GitHub nicht bestätigt",
+    "inventory_transient_exhausted": "GitHub antwortet beim Laden der Dateien nicht zuverlässig",
+    "inventory_read_unavailable": "Dateien konnten nicht von GitHub gelesen werden",
+    "pinned source ref required": "Kein fester Quellstand gewählt",
+}
+PREPARE_STAGE_REASONS = {
+    "manifest": "deploy-relay.json fehlt oder ist ungültig",
+    "inventory": "Dateien konnten nicht von GitHub gelesen werden",
+    "local_comparison": "Vergleich mit den installierten Dateien nicht möglich",
+}
+
+
+def prepare_reason(err: BaseException) -> str:
+    """Map a preparation failure to a fixed, redacted German reason."""
+    text = str(err)
+    if text in PREPARE_REASONS:
+        return PREPARE_REASONS[text]
+    if "journal" in text or "transaction" in text:
+        return _JOURNAL
+    return PREPARE_STAGE_REASONS.get(getattr(err, "check_stage", None) or "", "Installationsvorbereitung nicht möglich")
 
 
 def _runtime(hass: HomeAssistant):
@@ -1678,11 +1715,19 @@ async def async_install_prepare(hass, connection, msg):
                     config_root=Path(hass.config.config_dir),
                     token=runtime.project_auth.token(repository) or runtime.source_auth.token,
                     test_delay_seconds=msg["test_delay_seconds"],
-                ), timeout=120)
-    except (OperationContractError, ValueError, TimeoutError, OSError):
-        connection.send_error(msg["id"], "preparation_failed", "Installationsvorbereitung nicht möglich")
+                ), timeout=PREPARE_TIMEOUT_SECONDS)
+    except TimeoutError:
+        _LOGGER.warning("DRA V2 install preparation exceeded %s s", PREPARE_TIMEOUT_SECONDS)
+        connection.send_error(msg["id"], "preparation_timeout",
+                              f"Zeitlimit überschritten ({PREPARE_TIMEOUT_SECONDS // 60} min) – Quelle zu groß oder GitHub zu langsam")
+        return
+    except (OperationContractError, ValueError, OSError) as err:
+        reason = prepare_reason(err)
+        _LOGGER.warning("DRA V2 install preparation refused: %s", reason)
+        connection.send_error(msg["id"], "preparation_failed", reason)
         return
     except Exception:
+        _LOGGER.warning("DRA V2 install preparation: source unavailable")
         connection.send_error(msg["id"], "source_unavailable", "Quelle nicht verfügbar")
         return
     connection.send_result(msg["id"], report)
