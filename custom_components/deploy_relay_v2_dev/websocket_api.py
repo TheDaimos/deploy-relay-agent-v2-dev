@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from pathlib import Path
 
+from .source_ref_memory import SourceRefError
 from .remote_source import inspect_public_repository, inspect_repository_connection, inspect_source_head, inspect_source_choices, source_ref, GitReadAuthError, GitReadAuth
 from .source_preflight import PreflightError
 from .source_diagnostics import (SourceDiagnosticsError, classify_source_failure, resource_snapshot)
@@ -2010,7 +2011,34 @@ async def async_test_version_increment(hass, connection, msg):
         connection.send_error(msg["id"], "test_version_failed",
                               "Teststand konnte nicht erhöht werden. GitHub-Zugang und Datei prüfen.")
         return
-    connection.send_result(msg["id"], result)
+    memory = runtime.source_refs
+    connection.send_result(msg["id"], {
+        **result, "remembered": memory.get(repo) if memory else None})
+
+
+@websocket_api.websocket_command({
+    probatio.Required("type"): "deploy_relay_v2_dev/projects/source_ref_remember",
+    probatio.Required("repository"): str,
+    probatio.Required("ref"): str,
+    probatio.Required("recommended_ref"): str,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def async_projects_source_ref_remember(hass, connection, msg):
+    """Persist the panel preselection only; never authorize a deployment."""
+    runtime = _runtime(hass)
+    repo = msg["repository"]
+    if runtime is None or runtime.source_refs is None or not any(
+            p["repository"] == repo and p.get("active", True)
+            for p in runtime.projects.list()):
+        connection.send_error(msg["id"], "invalid_project", "Projekt nicht aktiv")
+        return
+    try:
+        await runtime.source_refs.remember(repo, msg["ref"], msg["recommended_ref"])
+    except (SourceRefError, OSError):
+        connection.send_error(msg["id"], "source_ref_not_saved", "Auswahl nicht gespeichert")
+        return
+    connection.send_result(msg["id"], {"saved": True})
 
 
 def async_register_commands(hass: HomeAssistant) -> None:
@@ -2032,6 +2060,7 @@ def async_register_commands(hass: HomeAssistant) -> None:
                     async_batch_install_discard,
                     async_projects_connection_check,
                     async_projects_source_choices, async_projects_source_head,
+                    async_projects_source_ref_remember,
                     async_projects_source_preview,
                     async_source_job_start, async_source_job_status,
                     async_source_job_history,

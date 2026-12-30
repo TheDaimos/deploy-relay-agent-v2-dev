@@ -1,6 +1,6 @@
 /* Separate DRA V2 DEV read-only lab. No V1 custom element or URLs. */
 // Build identity of this actually loaded JavaScript, independent of the HA Python version.
-const DRA_V2_UI_VERSION = "0.2.0";
+const DRA_V2_UI_VERSION = "0.2.1";
 const G2_TEST_PYTHON_VERSION = DRA_V2_UI_VERSION;
 class DRAV2DevLabPanel extends HTMLElement {
   constructor() {
@@ -1720,7 +1720,27 @@ class DRAV2DevLabPanel extends HTMLElement {
       const oldDefaultPrepared = this._installPreparation?.repository === repository &&
         this._installPreparation.source_ref === result.default_ref &&
         result.recommended.ref !== result.default_ref;
-      if (result.recommended.explicit && selectedIsDefault &&
+      // 0.2.1: the last deliberate choice wins over recommendation and default.
+      const remembered = result.remembered?.ref;
+      const gone = !!remembered && !result.limited && !/^[a-f0-9]{40}$/.test(remembered) &&
+        !result.choices.some(choice=>choice.ref === remembered);
+      const restore = !!remembered && !gone && !this._manualSourceRef && !activeInstall &&
+        (!this._installPreparation || this._installPreparation.source_ref === remembered ||
+          oldDefaultPrepared);
+      if (restore) {
+        if (this._installPreparation && this._installPreparation.source_ref !== remembered) {
+          this._installPreparation = null;
+        }
+        if (this._mainSourceRef.trim() !== remembered) {
+          this._mainSourceRef = remembered;
+          this._automaticSourceCheckFor = null;
+          this._sourcePreview = null;
+          this._sourceHead = null;
+          this._deploymentPreviewRef = null;
+          this._sourceMessage = "Zuletzt gewählter Zweig " + remembered +
+            " übernommen. Quellprüfung wird neu durchgeführt.";
+        }
+      } else if ((!remembered || gone) && result.recommended.explicit && selectedIsDefault &&
           !this._manualSourceRef && (!this._installPreparation || oldDefaultPrepared) &&
           !activeInstall) {
         const refChanged = this._mainSourceRef.trim() !== result.recommended.ref;
@@ -1739,6 +1759,17 @@ class DRAV2DevLabPanel extends HTMLElement {
           ? "Empfohlener Entwicklungszweig " + result.recommended.ref +
             " übernommen. Quellprüfung wird neu durchgeführt."
           : "Empfohlener Entwicklungszweig bestätigt.";
+      }
+      if (gone && !this._manualSourceRef) {
+        if (!this._installPreparation && !activeInstall) {
+          this._mainSourceRef = result.recommended.ref;
+          this._automaticSourceCheckFor = null;
+          this._sourcePreview = null;
+          this._deploymentPreviewRef = null;
+        }
+        this._sourceMessage = "Der gemerkte Zweig " + remembered +
+          " existiert nicht mehr. Empfehlung " + result.recommended.ref + " übernommen.";
+        void this._rememberSourceRef(repository, "");
       }
       await this._syncController(repository);
       await this._restoreServerPreparation(repository);
@@ -1785,6 +1816,41 @@ class DRAV2DevLabPanel extends HTMLElement {
     this._deploymentPreviewRef = null;
     this._sourceMessage = "Git-Referenz ausgewählt. Quelle aktualisieren und Vorschau neu berechnen.";
     this._render();
+    void this._rememberSourceRef(this._selectedMainRepo, ref);
+  }
+
+  /* 0.2.1: preselection survives a HA restart; it never authorizes anything. */
+  async _rememberSourceRef(repository, value) {
+    if (!this._hass || !repository) return;
+    const ref = String(value || "").trim();
+    if (ref.length > 100) return;
+    const loaded = this._sourceChoices?.repository === repository ? this._sourceChoices : null;
+    const recommended = loaded?.recommended?.ref || "";
+    if (loaded) loaded.remembered = ref ? {ref, recommended} : null;
+    try {
+      await this._hass.callWS({type:"deploy_relay_v2_dev/projects/source_ref_remember",
+        repository, ref, recommended_ref:recommended});
+    } catch (_error) {
+      this._sourceMessage = "Zweigauswahl gilt jetzt, konnte aber nicht dauerhaft gespeichert werden.";
+      this._render();
+    }
+  }
+
+  _recommendedSourceNote() {
+    const sc = this._sourceChoices;
+    const rec = sc?.repository === this._selectedMainRepo ? sc.recommended : null;
+    if (!rec) return "";
+    const current = this._mainSourceRef.trim() || sc.default_ref;
+    const changed = sc.remembered?.recommended && sc.remembered.recommended !== rec.ref &&
+      current !== rec.ref;
+    return `<p class="note"><strong>Empfohlene Quelle:
+        ${this._escapeProject(rec.channel)} · ${this._escapeProject(rec.ref)} ·
+        ${rec.commit.slice(0,12)}</strong>
+        ${rec.explicit ? "(Projektvorgabe)" : "(Standardzweig, keine Projektvorgabe)"}
+        · Gewählt: <strong>${this._escapeProject(current)}</strong>
+        <button type="button" id="dra-use-recommended">Empfehlung übernehmen</button></p>` +
+      (changed ? `<p class="note"><strong>⚠ Neue Empfehlung seit deiner letzten Auswahl:
+        ${this._escapeProject(rec.ref)}</strong></p>` : "");
   }
 
   async _refreshSourceHead() {
@@ -5315,14 +5381,9 @@ class DRAV2DevLabPanel extends HTMLElement {
                     : this._sourceChoices?.choices?.find(x=>x.ref===this._mainSourceRef.trim())?.commit?.slice(0,12) || "Noch nicht geprüft"}</strong></div>
                 </div>
               </div>
+              ${this._recommendedSourceNote()}
               <details class="dra-source-extra" id="dra-source-advanced" ${this._sourceAdvancedOpen ? "open" : ""}>
                 <summary>Erweiterte Quellenauswahl</summary>
-                ${this._sourceChoices?.recommended ? `<p class="note"><strong>Empfohlene Quelle:
-                  ${this._escapeProject(this._sourceChoices.recommended.channel)} ·
-                  ${this._escapeProject(this._sourceChoices.recommended.ref)} ·
-                  ${this._sourceChoices.recommended.commit.slice(0,12)}</strong>
-                  ${this._sourceChoices.recommended.explicit ? "(Projektvorgabe)" : "(Standardzweig, keine Projektvorgabe)"}
-                  <button type="button" id="dra-use-recommended">Empfehlung übernehmen</button></p>` : ""}
                 <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:10px 0">
                   <label for="dra-main-choice" style="flex:1;min-width:220px">Git-Zweig oder Tag
                     <select id="dra-main-choice" class="project-text" ${this._sourceChoices && this._sourceChoices.repository === mainProject?.repository ? "" : "disabled"}>
@@ -6442,7 +6503,10 @@ class DRAV2DevLabPanel extends HTMLElement {
       this._deploymentPreviewRef=null;
       this._sourceMessage="Referenz geändert. Vorschau erneut berechnen.";
     });
-    s.querySelector("#dra-main-ref")?.addEventListener("change",()=>this._render());
+    s.querySelector("#dra-main-ref")?.addEventListener("change",()=>{
+      this._render();
+      void this._rememberSourceRef(this._selectedMainRepo, this._mainSourceRef);
+    });
     s.querySelector("#dra-project-manage")?.addEventListener("click",()=>this._openProjectDialog());
     s.querySelector("#dra-deployment-logs-toggle")?.addEventListener("click",()=>this._toggleDeploymentLogs());
     s.querySelector("#dra-history-refresh")?.addEventListener("click",()=>this._refreshHistoryManually());

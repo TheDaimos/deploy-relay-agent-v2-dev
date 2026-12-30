@@ -32,6 +32,7 @@ from .project_catalog import CatalogError, ProjectCatalog
 from .settings import SettingsError, V2Settings
 from .remote_source import GitReadAuth, GitReadAuthError, ProjectReadAuth
 from .readonly_task_supervisor import ReadOnlyTaskSupervisor
+from .source_ref_memory import SourceRefError, SourceRefMemory
 from .source_diagnostics import SourceDiagnosticLog
 from .source_preview_jobs import SourcePreviewJobs
 from .source_job_history import SourceJobHistory, SourceJobHistoryError
@@ -67,6 +68,7 @@ class LabRuntime:
     # A single confirmed restart request is accepted per HA runtime.
     restart_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     restart_pending: bool = False
+    source_refs: SourceRefMemory | None = None
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -115,6 +117,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await project_auth.load()
     except GitReadAuthError:
         return False
+    source_refs = SourceRefMemory(Store(hass, 1, "deploy_relay_v2_dev.source_refs"))
+    try:
+        await source_refs.load()
+    except SourceRefError:
+        # Comfort data must never block the setup; it stays untouched.
+        _LOGGER.warning("DRA V2 stored source selection is unreadable and ignored")
     source_job_history = SourceJobHistory(
         Store(hass, 1, "deploy_relay_v2_dev.source_job_history"))
     try:
@@ -197,6 +205,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                          source_preview_jobs=SourcePreviewJobs(
                              PreviewTaskFactory(hass, entry), history=source_job_history),
                          source_job_history=source_job_history,
+                         source_refs=source_refs,
                          deployment=deployment, batch=batch,
                          deployment_audit=deployment_audit,
                          backup_lock=backup_lock)
