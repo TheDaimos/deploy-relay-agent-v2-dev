@@ -137,7 +137,7 @@ const Panel = elements.get("dra-v2-dev-lab-panel");
 (async function testGuidedBatchActuallyAdvancesWithHALockedPreparation() {
   const p=new Panel();
   p._view="main";p._mainBatchMode=true;
-  p._serverVersion="0.1.121";p._selectedMainRepo="TheDaimos/gewitterradar";
+  p._serverVersion="0.2.0";p._selectedMainRepo="TheDaimos/gewitterradar";
   p._projects=[
     {project_id:"gewitterradar",name:"Gewitterradar",repository:"TheDaimos/gewitterradar",active:true,batch_preselect:true},
     {project_id:"weather_router",name:"WeatherRouter",repository:"TheDaimos/weather-router-dev",active:true,batch_preselect:true},
@@ -186,7 +186,7 @@ const Panel = elements.get("dra-v2-dev-lab-panel");
 
 (async function testBatchReviewRejectsUnseenOrStaleCommitAndRequiresSignedHAReceipt() {
   const p=new Panel();
-  p._mainBatchMode=true;p._view="main";p._serverVersion="0.1.121";
+  p._mainBatchMode=true;p._view="main";p._serverVersion="0.2.0";
   p._projects=[{repository:"TheDaimos/gewitterradar",
     project_id:"gewitterradar",name:"Gewitterradar",active:true}];
   const row={repository:"TheDaimos/gewitterradar",project_key:"gewitterradar",
@@ -233,7 +233,7 @@ const Panel = elements.get("dra-v2-dev-lab-panel");
 
 (() => {
   const p=new Panel();
-  p._mainBatchMode=true; p._view="main"; p._serverVersion="0.1.121";
+  p._mainBatchMode=true; p._view="main"; p._serverVersion="0.2.0";
   p._projects=[{repository:"TheDaimos/gewitterradar",project_id:"gewitterradar",name:"Gewitterradar",active:true}];
   const item={repository:"TheDaimos/gewitterradar",project_key:"gewitterradar",
     source_ref:"deploy/dev",source_commit:"a".repeat(40),installed_version:"4.11.99",
@@ -271,7 +271,7 @@ const Panel = elements.get("dra-v2-dev-lab-panel");
     [0,0,0,["Aktuell"]],
   ]) {
     const p=new Panel();
-    p._mainBatchMode=true;p._serverVersion="0.1.121";
+    p._mainBatchMode=true;p._serverVersion="0.2.0";
     p._batchReviewOpen=true;
     p._batchPreparation={status:"prepared",review_digest:"f".repeat(64),
       items:[{project_key:"gr",repository:"example/gr",source_ref:"deploy/dev",
@@ -289,7 +289,7 @@ const Panel = elements.get("dra-v2-dev-lab-panel");
 
 (() => {
   const p=new Panel();
-  p._view="main";p._mainBatchMode=true;p._serverVersion="0.1.121";
+  p._view="main";p._mainBatchMode=true;p._serverVersion="0.2.0";
   p._projects=[
     {project_id:"gewitterradar",name:"Gewitterradar",repository:"TheDaimos/gewitterradar",active:true},
     {project_id:"weather_router",name:"WeatherRouter",repository:"TheDaimos/weather-router-dev",active:true},
@@ -322,7 +322,7 @@ const Panel = elements.get("dra-v2-dev-lab-panel");
 
 (() => {
   const p=new Panel();
-  p._view="main";p._serverVersion="0.1.121";
+  p._view="main";p._serverVersion="0.2.0";
   p._restartSummary={schema:"dra-v2-restart-summary.v1",required:true,
     count:2,items:[{project_key:"gewitterradar"},{project_key:"weather_router"}],
     operation_id:"a".repeat(32),restart_requested:false};
@@ -352,7 +352,7 @@ const Panel = elements.get("dra-v2-dev-lab-panel");
 (() => {
   const p=new Panel();
   const own="TheDaimos/deploy-relay-agent-v2-dev";
-  p._view="main";p._serverVersion="0.1.121";p._selectedMainRepo=own;
+  p._view="main";p._serverVersion="0.2.0";p._selectedMainRepo=own;
   p._projects=[
     {project_id:"deploy_relay_agent_v2_dev",repository:own,name:"DRA V2 DEV – Nur Testlabor",active:true},
     {project_id:"gewitterradar",repository:"TheDaimos/gewitterradar",name:"Gewitterradar",active:true},
@@ -380,7 +380,7 @@ const Panel = elements.get("dra-v2-dev-lab-panel");
   const repo="TheDaimos/deploy-relay-agent-v2-dev";
   const project={project_id:"deploy_relay_agent_v2_dev",repository:repo,
     name:"DRA V2 DEV – Nur Testlabor",active:true};
-  const p=new Panel();p._serverVersion="0.1.121";p._view="main";
+  const p=new Panel();p._serverVersion="0.2.0";p._view="main";
   p._selectedMainRepo=repo;p._projects=[project,
     {project_id:"gewitterradar",repository:"TheDaimos/gewitterradar",active:true,name:"Gewitterradar"}];
   p._hass={callWS:async req=>{throw Error("Unexpected WebSocket call: "+req.type);}};
@@ -403,7 +403,7 @@ const Panel = elements.get("dra-v2-dev-lab-panel");
 (async function testStepTwoResumesExactServerPreparationBeforeCreatingNewOne() {
   const repo="TheDaimos/gewitterradar";
   const project={project_id:"gewitterradar",repository:repo,active:true};
-  const p=new Panel();p._view="main";p._serverVersion="0.1.136";
+  const p=new Panel();p._view="main";p._serverVersion="0.2.0";
   p._hass={callWS:async()=>{throw Error("no real installation");}};
   p._selectedMainRepo=repo;p._projects=[project];
   p._mainSourceRef="feature/v4.14-monitored-areas";
@@ -429,7 +429,7 @@ const Panel = elements.get("dra-v2-dev-lab-panel");
 (async function testSingleSelfUpdateCannotOverrideExistingPreparedBatch() {
   const repo="TheDaimos/deploy-relay-agent-v2-dev";
   const project={project_id:"deploy_relay_agent_v2_dev",repository:repo,name:"DRA V2",active:true};
-  const p=new Panel();p._serverVersion="0.1.121";p._view="main";p._projects=[project];
+  const p=new Panel();p._serverVersion="0.2.0";p._view="main";p._projects=[project];
   p._hass={callWS:async ()=>{throw Error("No request allowed");}};
   const old={schema:"dra-v2-batch-status.v1",status:"prepared",review_digest:"a".repeat(64),items:[]};
   p._batchStatus=old;p._batchRunSelected=new Set(["TheDaimos/weather-router-dev"]);
@@ -444,7 +444,7 @@ const Panel = elements.get("dra-v2-dev-lab-panel");
 (async function testOwnSourcePreviewWaitsWhileHaHasBatch() {
   const repo="TheDaimos/deploy-relay-agent-v2-dev";
   const p=new Panel();p._view="main";p._selectedMainRepo=repo;
-  p._serverVersion="0.1.121";p._projects=[{project_id:"deploy_relay_agent_v2_dev",
+  p._serverVersion="0.2.0";p._projects=[{project_id:"deploy_relay_agent_v2_dev",
     repository:repo,name:"DRA V2",active:true}];
   p._hass={callWS:async ()=>{throw Error("must not start preview while batch exists");}};
   p._batchStatus={schema:"dra-v2-batch-status.v1",status:"preparing",items:[]};
@@ -457,7 +457,7 @@ const Panel = elements.get("dra-v2-dev-lab-panel");
 (async function testStaleMainPreparationCannotUndoWeatherRouterRecommendation() {
   const p=new Panel();
   const repo="TheDaimos/weather-router-dev";
-  p._selectedMainRepo=repo;p._view="main";p._serverVersion="0.1.121";
+  p._selectedMainRepo=repo;p._view="main";p._serverVersion="0.2.0";
   p._projects=[{project_id:"weather_router",repository:repo,name:"WeatherRouter",active:true}];
   const prepared={schema:"dra-v2-install-preparation.v1",repository:repo,
     project_id:"weather_router",confirmation_required:true,
@@ -1199,7 +1199,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
 (async () => {
   const probe = new Panel();
   probe._view = "main";
-  probe._serverVersion = "0.1.121";
+  probe._serverVersion = "0.2.0";
   probe._projects = [{repository:"TheDaimos/gewitterradar",name:"Gewitterradar",active:true}];
   probe._mainSourceRef = "";
   const calls = [];
@@ -1231,14 +1231,14 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
   assert.match(probe.shadowRoot.innerHTML,/id="dra-g2-connection-test"/);
   assert.match(probe.shadowRoot.innerHTML,/Python-Laufzeit:/);
   // Older backend must reject the special test before any WS start call.
-  probe._serverVersion = "0.2.64";
+  probe._serverVersion = "0.3.64";
   probe._render();
   assert.match(probe.shadowRoot.innerHTML,/Laufzeit nicht kompatibel/);
   assert.match(probe.shadowRoot.innerHTML,/id="dra-g2-connection-test"[^>]*disabled/);
   await probe._sourceCheck({dataset:{repo:"TheDaimos/gewitterradar"}},true);
   assert.equal(calls.length,0);
-  assert.match(probe._sourceMessage,/Python-Laufzeit 0.2.64/);
-  probe._serverVersion = "0.1.136";
+  assert.match(probe._sourceMessage,/Python-Laufzeit 0.3.64/);
+  probe._serverVersion = "0.2.0";
   probe._render();
   assert.match(probe.shadowRoot.innerHTML,/Oberfläche und Laufzeit stimmen überein/);
   await probe._sourceCheck({dataset:{repo:"TheDaimos/gewitterradar"}},true);
@@ -1254,7 +1254,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
 (async () => {
   const panel = new Panel();
   panel._view = "main";
-  panel._serverVersion = "0.1.121";
+  panel._serverVersion = "0.2.0";
   panel._projects = [{repository:"TheDaimos/example",project_id:"example",
                       name:"Example",active:true,access_mode:"read_write"}];
   panel._selectedMainRepo = "TheDaimos/example";
@@ -1325,7 +1325,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
 
 (async () => {
   const panel = new Panel();
-  panel._serverVersion = "0.1.121";
+  panel._serverVersion = "0.2.0";
   panel._projects = [
     {repository:"TheDaimos/alpha",name:"Alpha",project_id:"alpha",
      access_mode:"read_write",active:true},
@@ -1443,9 +1443,9 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
   // At initial load no HA version may be claimed before the admin state reply.
   assert.match(versions.shadowRoot.innerHTML,/id="dra-version" class="dra-version pending"/);
   assert.match(versions.shadowRoot.innerHTML,/Oberfläche/);
-  assert.match(versions.shadowRoot.innerHTML,/V0\.1\.134 DEV/);
+  assert.match(versions.shadowRoot.innerHTML,/V0\.2\.0 DEV/);
   assert.match(versions.shadowRoot.innerHTML,/HA-Laufzeit: Noch nicht ermittelt/);
-  assert.doesNotMatch(versions.shadowRoot.innerHTML,/HA-Laufzeit: V0\.1\.134 DEV/);
+  assert.doesNotMatch(versions.shadowRoot.innerHTML,/HA-Laufzeit: V0\.2\.0 DEV/);
 
   const requests = [];
   versions._hass = {async callWS(request) {
@@ -1453,7 +1453,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
     if (request.type === "deploy_relay_v2_dev/deployment/status") {
       return {schema:"dra-v2-install-status.v1",job:null};
     }
-    return {version:"0.1.136",operations:[],projects:[]};
+    return {version:"0.2.0",operations:[],projects:[]};
   }};
   await versions._refresh();
   assert.deepEqual(requests,[
@@ -1463,14 +1463,14 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
     "deploy_relay_v2_dev/deployment/audit"
   ]);
   assert.match(versions.shadowRoot.innerHTML,/id="dra-version" class="dra-version matched"/);
-  assert.match(versions.shadowRoot.innerHTML,/HA-Laufzeit: V0\.1\.134 DEV/);
+  assert.match(versions.shadowRoot.innerHTML,/HA-Laufzeit: V0\.2\.0 DEV/);
   assert.doesNotMatch(versions.shadowRoot.innerHTML,/Abweichung ·/);
 
-  versions._hass = {async callWS() {return {version:"0.2.71",operations:[],projects:[]};}};
+  versions._hass = {async callWS() {return {version:"0.3.71",operations:[],projects:[]};}};
   await versions._refresh();
   assert.match(versions.shadowRoot.innerHTML,/id="dra-version" class="dra-version mismatch"/);
-  assert.match(versions.shadowRoot.innerHTML,/Abweichung · HA-Laufzeit: V0\.2\.71 DEV/);
-  assert.match(versions.shadowRoot.innerHTML,/class="dra-version-number">V0\.1\.134 DEV/);
+  assert.match(versions.shadowRoot.innerHTML,/Abweichung · HA-Laufzeit: V0\.3\.71 DEV/);
+  assert.match(versions.shadowRoot.innerHTML,/class="dra-version-number">V0\.2\.0 DEV/);
   assert.match(versions.shadowRoot.innerHTML,/aria-label="Versionsübersicht:/);
 
   versions._hass = {async callWS() {throw new Error("backend offline");}};
@@ -1478,7 +1478,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
   assert.equal(versions._serverVersion,null);
   assert.match(versions.shadowRoot.innerHTML,/id="dra-version" class="dra-version pending"/);
   assert.match(versions.shadowRoot.innerHTML,/HA-Laufzeit: Noch nicht ermittelt/);
-  assert.doesNotMatch(versions.shadowRoot.innerHTML,/HA-Laufzeit: V0\.2\.71 DEV/);
+  assert.doesNotMatch(versions.shadowRoot.innerHTML,/HA-Laufzeit: V0\.3\.71 DEV/);
   console.log("DRA V2 header versions distinguish loaded frontend, real backend and offline state PASS");
 })().catch(error => {console.error(error);process.exitCode=1;});
 
@@ -1776,7 +1776,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
 (async () => {
   // Regression: a successful 4/4 MUST NOT trap the next teststand at 4/4.
   const p=new Panel();
-  p._view="main";p._serverVersion="0.1.121";
+  p._view="main";p._serverVersion="0.2.0";
   const project={repository:"TheDaimos/Test-Repo-DRA-V2",project_id:"test_repo_dra_v2",name:"Test",active:true};
   p._projects=[project];p._selectedMainRepo=project.repository;
   p._mainSourceRef="main";p._deploymentPreviewRef="main";p._sourceRepository=project.repository;
@@ -1827,7 +1827,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
 (async () => {
   // Teststand +1 writes only Git; it also releases an otherwise stuck 4/4.
   const p=new Panel();
-  p._view="main";p._serverVersion="0.1.121";p._testVersionConfirm=true;
+  p._view="main";p._serverVersion="0.2.0";p._testVersionConfirm=true;
   const project={repository:"TheDaimos/Test-Repo-DRA-V2",project_id:"test_repo_dra_v2",
     name:"Test",active:true};
   p._projects=[project];p._selectedMainRepo=project.repository;
@@ -1854,7 +1854,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
 (async () => {
   // A verified zero-change inventory is informational, not step-2 authorisation.
   const p = new Panel();
-  p._view="main";p._serverVersion="0.1.121";
+  p._view="main";p._serverVersion="0.2.0";
   const project={repository:"TheDaimos/Test-Repo-DRA-V2",project_id:"test_repo_dra_v2",name:"Test",active:true};
   p._projects=[project];p._selectedMainRepo=project.repository;
   p._sourceRepository=project.repository;
@@ -1906,7 +1906,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
   const project={repository:"TheDaimos/gewitterradar",project_id:"gewitterradar",name:"Gewitterradar",active:true};
   const createPanel=(flags) => {
     const p=new Panel();
-    p._view="main";p._serverVersion="0.1.121";
+    p._view="main";p._serverVersion="0.2.0";
     p._projects=[project];p._selectedMainRepo=project.repository;
     const job={operation_id:"7".repeat(32),project_key:project.project_id,
       source_commit:"8".repeat(40),status:"success",phase:"complete",...flags};
@@ -1961,7 +1961,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
   const p = new Panel();
   const repository = "TheDaimos/gewitterradar";
   p._view = "main";
-  p._serverVersion = "0.1.121";
+  p._serverVersion = "0.2.0";
   p._projects = [{repository, project_id:"gewitterradar", name:"Gewitterradar", active:true}];
   p._selectedMainRepo = repository;
   p._sourceChoices = {repository, choices:[], recommended:null};
@@ -1990,7 +1990,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
   // V1 plan. This must show stage 2 and permit explicit, HA-authorized control.
   const p=new Panel();
   const repository="TheDaimos/example";
-  p._serverVersion="0.1.121";
+  p._serverVersion="0.2.0";
   p._selectedMainRepo=repository;
   p._projects=[{repository,project_id:"example",name:"Example",active:true}];
   p._sourceRepository=repository;
@@ -2045,7 +2045,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
   // resubmit the same installation: recover the newly admitted server job.
   const panel=new Panel();
   const repo="TheDaimos/example",commit="a".repeat(40),jobid="d".repeat(32);
-  panel._serverVersion="0.1.121";
+  panel._serverVersion="0.2.0";
   panel._selectedMainRepo=repo;
   panel._projects=[{repository:repo,project_id:"example",active:true}];
   panel._sourceRepository=repo;
@@ -2080,7 +2080,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
 (async () => {
   // Without a verifiable server status, fail closed and block a second start.
   const panel=new Panel(),repo="TheDaimos/example",commit="a".repeat(40);
-  panel._serverVersion="0.1.121";
+  panel._serverVersion="0.2.0";
   panel._selectedMainRepo=repo;
   panel._projects=[{repository:repo,project_id:"example",active:true}];
   panel._sourceRepository=repo;
@@ -2112,7 +2112,7 @@ Promise.resolve(panel._configureArchiveDialog()).then(async () => {
   // An observer may inspect the exact server-held plan but cannot click
   // installation until explicit active-operator takeover succeeds.
   const panel=new Panel(),repo="TheDaimos/example";
-  panel._serverVersion="0.1.121";
+  panel._serverVersion="0.2.0";
   panel._selectedMainRepo=repo;
   panel._projects=[{repository:repo,project_id:"example",active:true}];
   panel._sourceRepository=repo;

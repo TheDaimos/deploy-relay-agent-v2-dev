@@ -2,7 +2,7 @@ name: DRA V2 public validation
 
 on:
   push:
-    branches: [main, feature/v2-10-inventory-operation-contract]
+    branches: [main, feature/v2-10-inventory-operation-contract, DRA-0.2.xx]
     paths:
       - "custom_components/**"
       - "tests/**"

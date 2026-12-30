@@ -1,6 +1,6 @@
 /* Separate DRA V2 DEV read-only lab. No V1 custom element or URLs. */
 // Build identity of this actually loaded JavaScript, independent of the HA Python version.
-const DRA_V2_UI_VERSION = "0.1.136";
+const DRA_V2_UI_VERSION = "0.2.0";
 const G2_TEST_PYTHON_VERSION = DRA_V2_UI_VERSION;
 class DRAV2DevLabPanel extends HTMLElement {
   constructor() {
@@ -1065,7 +1065,7 @@ class DRAV2DevLabPanel extends HTMLElement {
       });
       if (!result || result.application_id !== "deploy-relay-agent-v2" ||
           result.mime_type !== "application/json" ||
-          !/^20[0-9]{2}-[0-9]{2}-[0-9T-]+Z__deploy-relay-agent-v2__0\.1\.[0-9]{1,3}__diagnostics__[0-9a-f]{32}\.json$/.test(result.filename) ||
+          !/^20[0-9]{2}-[0-9]{2}-[0-9T-]+Z__deploy-relay-agent-v2__0\.[12]\.[0-9]{1,3}__diagnostics__[0-9a-f]{32}\.json$/.test(result.filename) ||
           !/^[0-9a-f]{32}$/.test(result.export_id) ||
           !result.filename.endsWith("__" + result.export_id + ".json") ||
           typeof result.content !== "string" || result.content.length > 8192) {
@@ -1112,7 +1112,7 @@ class DRAV2DevLabPanel extends HTMLElement {
       const sha = String(result.commit_sha || "");
       const repository = String(result.repository || "");
       const branch = String(result.branch || "");
-      const expected = /^exports\/deploy-relay-agent-v2\/[0-9]{4}-[0-9]{2}\/diagnostics\/[0-9T-]+Z__deploy-relay-agent-v2__0\.1\.[0-9]{1,3}__diagnostics__[0-9a-f]{32}\.json$/;
+      const expected = /^exports\/deploy-relay-agent-v2\/[0-9]{4}-[0-9]{2}\/diagnostics\/[0-9T-]+Z__deploy-relay-agent-v2__0\.[12]\.[0-9]{1,3}__diagnostics__[0-9a-f]{32}\.json$/;
       if (repository !== this._centralExport.repository ||
           !/^[A-Za-z0-9][A-Za-z0-9_.\/-]{0,99}$/.test(branch) ||
           !expected.test(path) ||
@@ -1506,7 +1506,7 @@ class DRAV2DevLabPanel extends HTMLElement {
             result.mime_type !== "application/json" ||
             !/^[0-9a-f]{32}$/.test(result.export_id || "") ||
             typeof result.content !== "string" || result.content.length > 8192 ||
-            !/^20[0-9]{2}-[0-9]{2}-[0-9T-]+Z__deploy-relay-agent-v2__0\.1\.[0-9]{1,3}__diagnostics__[0-9a-f]{32}\.json$/.test(result.filename || "")) {
+            !/^20[0-9]{2}-[0-9]{2}-[0-9T-]+Z__deploy-relay-agent-v2__0\.[12]\.[0-9]{1,3}__diagnostics__[0-9a-f]{32}\.json$/.test(result.filename || "")) {
           throw new Error("invalid local diagnostic");
         }
         const parsed = JSON.parse(result.content);

@@ -1,7 +1,7 @@
 name: DRA V2 DEV frontend and HA runtime version parity
 on:
   push:
-    branches: [feature/v2-10-inventory-operation-contract]
+    branches: [feature/v2-10-inventory-operation-contract, DRA-0.2.xx]
     paths:
       - "custom_components/deploy_relay_v2_dev/const.py"
       - "custom_components/deploy_relay_v2_dev/manifest.json"

@@ -1,7 +1,7 @@
 name: DRA V2 source budget P0
 on:
   push:
-    branches: [feature/v2-10-inventory-operation-contract]
+    branches: [feature/v2-10-inventory-operation-contract, DRA-0.2.xx]
     paths:
       - "custom_components/deploy_relay_v2_dev/source_preflight.py"
       - "custom_components/deploy_relay_v2_dev/manifest.json"

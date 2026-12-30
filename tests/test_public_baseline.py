@@ -124,7 +124,7 @@ class PublicBaselineContracts(unittest.TestCase):
             self.assertEqual(snapshot["component"], "deploy_relay_v2_dev")
             self.assertEqual(snapshot["mode"], "READ_ONLY_TEST")
             self.assertEqual(snapshot["schema"], payload["schema"])
-            self.assertRegex(snapshot["version"], r"\A0\.1\.\d{1,3}\Z")
+            self.assertRegex(snapshot["version"], r"\A0\.[12]\.\d{1,3}\Z")
             self.assertEqual(
                 snapshot["note"],
                 ("Synthetic subprocess comparison, not individual DRA CPU attribution."

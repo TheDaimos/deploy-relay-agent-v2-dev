@@ -155,7 +155,7 @@ def sanitized_measurement(value: object) -> dict[str, object]:
 
 
 def public_export_document(summary: object, *, version: str, now: datetime) -> dict:
-    if type(version) is not str or not re.fullmatch(r"0\.1\.[0-9]{1,3}", version):
+    if type(version) is not str or not re.fullmatch(r"0\.[12]\.[0-9]{1,3}", version):
         raise GitMeasurementError("invalid testlab version")
     if now.tzinfo is None:
         raise GitMeasurementError("invalid export time")
@@ -483,7 +483,7 @@ def archive_document(summary: object, *, version: str, now: datetime,
     if source_commit is not None and (
             type(source_commit) is not str or not COMMIT_RE.fullmatch(source_commit)):
         raise GitMeasurementError("invalid source commit")
-    if type(version) is not str or not re.fullmatch(r"0\.1\.[0-9]{1,3}", version):
+    if type(version) is not str or not re.fullmatch(r"0\.[12]\.[0-9]{1,3}", version):
         raise GitMeasurementError("invalid testlab version")
     if not isinstance(now, datetime) or now.tzinfo is None:
         raise GitMeasurementError("invalid export time")
@@ -561,7 +561,7 @@ def archive_path(document: dict) -> str:
             document["export"].get("type") != "diagnostics"):
         raise GitMeasurementError("invalid central export metadata")
     version = document["application"].get("version")
-    if type(version) is not str or not re.fullmatch(r"0\.1\.[0-9]{1,3}", version):
+    if type(version) is not str or not re.fullmatch(r"0\.[12]\.[0-9]{1,3}", version):
         raise GitMeasurementError("invalid central export version")
     stamp = document["export"].get("capturedAt")
     eid = document["export"].get("exportId")
