@@ -102,7 +102,8 @@ class BatchDeployment:
             field: item.get(field)
             for field in ("repository", "project_key", "source_ref", "source_commit",
                           "installed_version", "new_version", "version_marker",
-                          "version_status", "add", "change", "remove", "status")
+                          "version_status", "add", "change", "remove", "status",
+                          "source_origin", "recommended_ref")
         } for item in items]
         raw = json.dumps(canonical, sort_keys=True, separators=(",", ":"),
                          ensure_ascii=True).encode("ascii")
@@ -212,7 +213,8 @@ class BatchDeployment:
                 for item in sorted(specs, key=lambda entry:
                                    _priority(entry.get("project_id", "")) if isinstance(entry, dict) else 0):
                     if (type(item) is not dict or
-                        set(item) != {"repository", "project_id", "ref", "commit", "token"} or
+                        set(item) - {"source_origin", "recommended_ref"} !=
+                        {"repository", "project_id", "ref", "commit", "token"} or
                         type(item["repository"]) is not str or
                         item["repository"].casefold() in seen):
                         raise OperationContractError("invalid batch project")
@@ -250,6 +252,8 @@ class BatchDeployment:
                         **versions,
                         "repository": item["repository"], "project_key": item["project_id"],
                         "source_ref": item["ref"], "source_commit": item["commit"],
+                        "source_origin": item.get("source_origin", "recommended"),
+                        "recommended_ref": item.get("recommended_ref", item["ref"]),
                         "add": frozen.preview.add_count, "change": frozen.preview.change_count,
                         "remove": frozen.preview.remove_count,
                         "unchanged": frozen.preview.unchanged_count,

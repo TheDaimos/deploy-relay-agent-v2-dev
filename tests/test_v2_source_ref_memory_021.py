@@ -37,6 +37,27 @@ class SourceRefMemoryTests(unittest.TestCase):
             self.assertIsNone(second.get("Owner/WSP"))
         asyncio.run(run())
 
+    def test_batch_mode_survives_and_picks_source(self):
+        async def run():
+            store = Store()
+            memory = module.SourceRefMemory(store)
+            await memory.load()
+            await memory.set_batch_mode("remembered")
+            await memory.remember("Owner/WSP", "3.9.xx")
+            again = module.SourceRefMemory(store)
+            await again.load()
+            self.assertEqual(again.batch_mode, "remembered")
+        asyncio.run(run())
+        choices = {"limited": False, "recommended": {"ref": "3.10.xx", "commit": "a" * 40},
+                   "choices": [{"kind": "branch", "ref": "3.9.xx", "commit": "b" * 40}]}
+        pick = module.batch_source
+        saved = {"ref": "3.9.xx"}
+        self.assertEqual(pick(choices, saved, "recommended"), ("3.10.xx", "a" * 40, "recommended"))
+        self.assertEqual(pick(choices, saved, "remembered"), ("3.9.xx", "b" * 40, "remembered"))
+        self.assertEqual(pick(choices, None, "remembered")[2], "not_remembered")
+        self.assertEqual(pick(choices, {"ref": "old"}, "remembered")[2], "remembered_missing")
+        self.assertIsNone(pick({**choices, "limited": True}, {"ref": "old"}, "remembered")[1])
+
     def test_unreadable_data_is_not_overwritten(self):
         async def run():
             store = Store({"schema": "other"})

@@ -12,6 +12,7 @@ from typing import Protocol
 SCHEMA = "dra-v2-source-refs.v1"
 MAX_PROJECTS = 200
 MAX_REF = 100
+BATCH_MODES = ("recommended", "remembered")
 
 
 class SourceRefError(ValueError):
@@ -33,6 +34,7 @@ class SourceRefMemory:
         self._store = store
         self._refs: dict[str, dict[str, str]] = {}
         self._writable = False
+        self.batch_mode = "recommended"
         self._lock = asyncio.Lock()
 
     async def load(self) -> None:
@@ -47,6 +49,8 @@ class SourceRefMemory:
                         for key, row in refs.items())):
                 raise SourceRefError("invalid stored source references")
             self._refs = {key: dict(row) for key, row in refs.items()}
+            mode = data.get("batch_mode", "recommended")
+            self.batch_mode = mode if mode in BATCH_MODES else "recommended"
         self._writable = True
 
     def get(self, repository: str) -> dict[str, str] | None:
@@ -67,5 +71,39 @@ class SourceRefMemory:
                 refs[key] = {"ref": ref, "recommended": recommended}
             while len(refs) > MAX_PROJECTS:
                 refs.pop(next(iter(refs)))
-            await self._store.async_save({"schema": SCHEMA, "refs": refs})
+            await self._save(refs, self.batch_mode)
             self._refs = refs
+
+    async def set_batch_mode(self, mode: str) -> None:
+        if mode not in BATCH_MODES:
+            raise SourceRefError("invalid batch source mode")
+        async with self._lock:
+            if not self._writable:
+                raise SourceRefError("stored source references are unreadable")
+            await self._save(self._refs, mode)
+            self.batch_mode = mode
+
+    async def _save(self, refs: dict, mode: str) -> None:
+        await self._store.async_save({"schema": SCHEMA, "refs": refs, "batch_mode": mode})
+
+
+def batch_source(choices: dict, remembered: dict | None, mode: str) -> tuple[str, str | None, str]:
+    """Pick (reference, commit, origin) for one project of a batch.
+
+    A commit of None means the reference is not in the listed branches/tags but
+    may still exist (long list or commit id) and has to be resolved live.
+    """
+    recommended = choices["recommended"]
+    fallback = (recommended["ref"], recommended["commit"])
+    if mode != "remembered":
+        return (*fallback, "recommended")
+    ref = remembered["ref"] if remembered else ""
+    if not ref:
+        return (*fallback, "not_remembered")
+    for kind in ("branch", "tag"):
+        for item in choices["choices"]:
+            if item["kind"] == kind and item["ref"] == ref:
+                return ref, item["commit"], "remembered"
+    if choices["limited"] or (len(ref) == 40 and all(c in "0123456789abcdef" for c in ref)):
+        return ref, None, "remembered"
+    return (*fallback, "remembered_missing")

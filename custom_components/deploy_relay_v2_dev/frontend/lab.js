@@ -1,6 +1,6 @@
 /* Separate DRA V2 DEV read-only lab. No V1 custom element or URLs. */
 // Build identity of this actually loaded JavaScript, independent of the HA Python version.
-const DRA_V2_UI_VERSION = "0.2.1";
+const DRA_V2_UI_VERSION = "0.2.2";
 const G2_TEST_PYTHON_VERSION = DRA_V2_UI_VERSION;
 class DRAV2DevLabPanel extends HTMLElement {
   constructor() {
@@ -2363,6 +2363,70 @@ class DRAV2DevLabPanel extends HTMLElement {
     this._render();
   }
 
+  /* 0.2.2: which reference a batch uses; the stored value lives in Home Assistant. */
+  _currentBatchSourceMode() {
+    if (this._batchStatus?.source_mode) this._batchModeChoice = this._batchStatus.source_mode;
+    return this._batchModeChoice === "remembered" ? "remembered" : "recommended";
+  }
+
+  _batchSourceLocked() {
+    const status = this._batchStatus?.status;
+    return this._mainBatchBusy || ["inspecting_sources","preparing","queued","running"].includes(status) ||
+      (status === "prepared" && !this._batchChallenge);
+  }
+
+  async _setBatchSourceMode(mode) {
+    if (!this._hass || !["recommended","remembered"].includes(mode) ||
+        mode === this._currentBatchSourceMode() || this._batchSourceLocked() ||
+        !this._runtimeCompatible()) return;
+    this._mainBatchBusy = true;
+    this._render();
+    try {
+      // A prepared approval belongs to the old sources and is discarded first.
+      if (this._batchStatus?.status === "prepared") {
+        const receipt = await this._hass.callWS({type:"deploy_relay_v2_dev/batch/discard",
+          challenge:this._batchChallenge,client_id:this._controllerId,confirm:true});
+        if (receipt?.status !== "cancelled") throw Error("discard not acknowledged");
+        this._batchStatus = {schema:"dra-v2-batch-status.v1",status:"cancelled",items:[]};
+      }
+      this._batchChallenge = null;
+      this._batchPreparation = null;
+      this._batchReviewOpen = false;
+      this._batchReviewChecked = false;
+      this._batchReviewDigest = null;
+      const result = await this._hass.callWS({type:"deploy_relay_v2_dev/batch/source_mode",mode});
+      if (result?.mode !== mode) throw Error("mode not acknowledged");
+      this._batchModeChoice = mode;
+      if (this._batchStatus) this._batchStatus = {...this._batchStatus,source_mode:mode};
+      this._mainBatchMessage = "Quelle umgestellt. Quellstände erneut prüfen.";
+    } catch (_error) {
+      this._mainBatchMessage = "Umstellung nicht bestätigt. HA-Status prüfen.";
+    } finally {
+      this._mainBatchBusy = false;
+      if (this.isConnected) this._render();
+    }
+  }
+
+  _batchSourceSwitch() {
+    const mode = this._currentBatchSourceMode();
+    const locked = this._batchSourceLocked() ? "disabled" : "";
+    const button = (value, label) => `<button type="button" id="dra-batch-source-${value}"
+      aria-pressed="${mode === value}" ${locked}>${mode === value ? "✓ " : ""}${label}</button>`;
+    return `<p class="note"><strong>Quelle für diesen Durchlauf:</strong>
+      ${button("recommended","Empfohlen")} ${button("remembered","Zuletzt gewählt")}</p>`;
+  }
+
+  _batchOriginText(item) {
+    const differs = item.recommended_ref && item.recommended_ref !== item.source_ref;
+    const text = {
+      recommended:"Empfehlung",
+      remembered:differs ? "⚠ Zuletzt gewählt · Empfehlung wäre " + item.recommended_ref : "Zuletzt gewählt",
+      not_remembered:"Empfehlung (kein Zweig gemerkt)",
+      remembered_missing:"⚠ Empfehlung (gemerkter Zweig fehlt)",
+    }[item.source_origin];
+    return text ? " · " + text : "";
+  }
+
   async _prepareMainBatch() {
     if (!this._mainBatchMode || !this._hass || this._mainBatchBusy ||
         !this._runtimeCompatible()) return;
@@ -3368,7 +3432,7 @@ class DRAV2DevLabPanel extends HTMLElement {
         </summary>
         <div class="dra-review-mobile-detail-list">
           <div><span>Repository</span><strong>${this._escapeProject(item.repository)}</strong></div>
-          <div><span>Git-Referenz</span><code>${this._escapeProject(item.source_ref)}</code></div>
+          <div><span>Git-Referenz</span><code>${this._escapeProject(item.source_ref)}</code>${this._escapeProject(this._batchOriginText(item))}</div>
           <div><span>Vollständiger Commit</span><code class="dra-review-full-commit">${this._escapeProject(fullCommit || "Nicht geprüft")}</code></div>
           ${fullCommit ? `<button type="button" class="dra-review-copy-commit" data-commit="${this._escapeProject(fullCommit)}">Vollständigen Commit kopieren</button>` : ""}
           <div><span>Status</span><strong>${this._escapeProject(statusLabel)}</strong></div>
@@ -5341,6 +5405,7 @@ class DRAV2DevLabPanel extends HTMLElement {
                   Die gespeicherte Vorauswahl bleibt unverändert. DRA V1 und DRA V2
                   werden nach allen anderen Projekten in dieser Reihenfolge installiert.
                   DRA V2 muss für diesen Lauf bewusst ausgewählt werden.</p>
+                ${this._batchSourceSwitch()}
                 <details class="dra-source-extra" id="dra-main-batch-selection"
                   ${this._mainBatchSelectionOpen ? "open" : ""}>
                   <summary>Projekte für diesen Lauf auswählen (${mainBatchProjects.length})</summary>
@@ -5869,7 +5934,7 @@ class DRAV2DevLabPanel extends HTMLElement {
                 <div class="dra-batch-install-row">
                   <strong class="dra-batch-install-project">${this._escapeProject(this._projects.find(p=>p.project_id===item.project_key)?.name || item.project_key)}</strong>
                   <span class="dra-batch-install-details">
-                    <span>${this._escapeProject(item.source_ref)} · ${this._escapeProject(item.source_commit.slice(0,12))}</span>
+                    <span>${this._escapeProject(item.source_ref)} · ${this._escapeProject(item.source_commit.slice(0,12))}${this._escapeProject(this._batchOriginText(item))}</span>
                     <span class="dra-batch-install-counts">
                       <span class="${item.add > 0 ? "dra-review-add" : "dra-batch-install-zero"}">+${item.add}</span>
                       <span class="${item.change > 0 ? "dra-review-edit" : "dra-batch-install-zero"}">~${item.change}</span>
@@ -6099,7 +6164,7 @@ class DRAV2DevLabPanel extends HTMLElement {
                       <td>${this._escapeProject(oldVersion)}</td><td class="dra-review-arrow">→</td>
                       <td><strong>${this._escapeProject(newVersion)}</strong></td>
                       <td><code>${this._escapeProject(item.source_commit)}</code></td>
-                      <td><code>${this._escapeProject(item.source_ref)}</code></td>
+                      <td><code>${this._escapeProject(item.source_ref)}</code>${this._escapeProject(this._batchOriginText(item))}</td>
                       <td>${this._escapeProject(label)}
                         <div class="dra-review-counts"><span class="${item.add ? "dra-review-add" : ""}">+${item.add}</span> · <span class="${item.change ? "dra-review-edit" : ""}">~${item.change}</span> · <span class="${item.remove ? "dra-review-remove" : ""}">−${item.remove}</span></div></td>
                     </tr>`;
@@ -6634,6 +6699,8 @@ class DRAV2DevLabPanel extends HTMLElement {
       } catch (_error) { button.textContent = "Kopieren nicht möglich"; }
     }));
     s.querySelector("#dra-batch-review-approve")?.addEventListener("click",()=>this._startMainBatch());
+    for (const mode of ["recommended","remembered"])
+      s.querySelector("#dra-batch-source-" + mode)?.addEventListener("click",()=>this._setBatchSourceMode(mode));
     s.querySelector("#dra-batch-install-prepare")?.addEventListener("click",()=>this._prepareMainBatch());
     s.querySelector("#dra-batch-install-takeover")?.addEventListener("click",()=>this._takeOverMainBatch());
     s.querySelector("#dra-batch-review-handoff")?.addEventListener("click",()=>this._takeOverMainBatch());

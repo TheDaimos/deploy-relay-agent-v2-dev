@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from pathlib import Path
 
-from .source_ref_memory import SourceRefError
+from .source_ref_memory import SourceRefError, batch_source
 from .remote_source import inspect_public_repository, inspect_repository_connection, inspect_source_head, inspect_source_choices, source_ref, GitReadAuthError, GitReadAuth
 from .source_preflight import PreflightError
 from .source_diagnostics import (SourceDiagnosticsError, classify_source_failure, resource_snapshot)
@@ -1057,9 +1057,18 @@ async def async_batch_install_prepare(hass, connection, msg):
                         token=token, expected_project_id=project["project_id"],
                     )
                     recommended = choices["recommended"]
+                    memory = runtime.source_refs
+                    ref, commit, origin = batch_source(
+                        choices, memory.get(repository) if memory else None,
+                        memory.batch_mode if memory else "recommended")
+                    if commit is None:
+                        commit = (await inspect_source_head(
+                            async_get_clientsession(hass), repository, ref,
+                            token=token))["commit"]
                     specs.append({"repository": repository, "project_id": project["project_id"],
-                                  "ref": recommended["ref"],
-                                  "commit": recommended["commit"], "token": token})
+                                  "ref": ref, "commit": commit, "token": token,
+                                  "source_origin": origin,
+                                  "recommended_ref": recommended["ref"]})
                 current_stage = "batch_planning"
                 return await runtime.batch.prepare(
                     specs, session=async_get_clientsession(hass),
@@ -1162,7 +1171,10 @@ async def async_batch_install_status(hass, connection, msg):
     if runtime is None:
         connection.send_error(msg["id"], "not_ready", "Sammelauftrag nicht bereit")
         return
-    connection.send_result(msg["id"], await runtime.batch.status())
+    memory = runtime.source_refs
+    connection.send_result(msg["id"], {
+        **await runtime.batch.status(),
+        "source_mode": memory.batch_mode if memory else "recommended"})
 
 
 @websocket_api.websocket_command({
@@ -2041,6 +2053,30 @@ async def async_projects_source_ref_remember(hass, connection, msg):
     connection.send_result(msg["id"], {"saved": True})
 
 
+@websocket_api.websocket_command({
+    probatio.Required("type"): "deploy_relay_v2_dev/batch/source_mode",
+    probatio.Required("mode"): str,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def async_batch_source_mode(hass, connection, msg):
+    """Store which reference a batch uses; never prepares or installs."""
+    runtime = _runtime(hass)
+    if runtime is None or runtime.source_refs is None:
+        connection.send_error(msg["id"], "not_ready", "Sammelupdate nicht bereit")
+        return
+    if (await runtime.batch.status()).get("status") in (
+            "inspecting_sources", "preparing", "prepared", "queued", "running"):
+        connection.send_error(msg["id"], "busy", "Erst den laufenden Sammelauftrag abschließen")
+        return
+    try:
+        await runtime.source_refs.set_batch_mode(msg["mode"])
+    except (SourceRefError, OSError):
+        connection.send_error(msg["id"], "source_mode_not_saved", "Einstellung nicht gespeichert")
+        return
+    connection.send_result(msg["id"], {"mode": runtime.source_refs.batch_mode})
+
+
 def async_register_commands(hass: HomeAssistant) -> None:
     state = hass.data.setdefault(DOMAIN, {})
     if state.get("commands_registered"):
@@ -2061,6 +2097,7 @@ def async_register_commands(hass: HomeAssistant) -> None:
                     async_projects_connection_check,
                     async_projects_source_choices, async_projects_source_head,
                     async_projects_source_ref_remember,
+                    async_batch_source_mode,
                     async_projects_source_preview,
                     async_source_job_start, async_source_job_status,
                     async_source_job_history,
